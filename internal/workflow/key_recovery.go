@@ -183,7 +183,11 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		return failAndEmitKeyRecovery(result, emitter, 1, KeyRecoveryCommonKeys, err)
 	}
 	refreshRecoveryCoverage(&result, s.keys, layout)
-	updateRecoveryStep(&result, emitter, 1, KeyRecoveryCompleted, 20, false, fmt.Sprintf("第 1/5 步完成：%d/%d 个扇区已有可验证密钥", result.CoveredSectors, result.TotalSectors))
+	stepOneMessage := fmt.Sprintf("第 1/5 步完成：%d/%d 个扇区已有可验证密钥", result.CoveredSectors, result.TotalSectors)
+	if result.Scan.NeedsAttack {
+		stepOneMessage += "（核心字典全部未命中，已跳过扩展字典，直接转入攻击）"
+	}
+	updateRecoveryStep(&result, emitter, 1, KeyRecoveryCompleted, 20, false, stepOneMessage)
 
 	var nestedErr error
 	if result.CoveredSectors == 0 {

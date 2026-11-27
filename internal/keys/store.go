@@ -160,17 +160,24 @@ var builtinDictionary string
 //go:embed data/extended.dic
 var extendedDictionary string
 
-// Builtin returns every key NFCX ships with: the conservative transport list
-// plus the extended vendor/community dictionary, deduplicated in that order so
-// the well-known defaults stay first in scan order.
-func Builtin() []nfc.Key {
+// Dictionary tiers. A dictionary scan runs the core tier first: when no core
+// key authenticates even one sector, the card is using non-default keys and an
+// attack path is far cheaper than grinding the extended list key by key.
+const (
+	TierCore     = 0
+	TierExtended = 1
+)
+
+// BuiltinTiers splits the shipped dictionaries into the core defaults and the
+// extended vendor/community list. Keys present in both only appear in core.
+func BuiltinTiers() (core []nfc.Key, extended []nfc.Key) {
 	seen := make(map[nfc.Key]struct{}, 1024)
-	keys := make([]nfc.Key, 0, 1024)
-	for _, source := range []string{builtinDictionary, extendedDictionary} {
+	parse := func(source string) []nfc.Key {
 		report, err := ParseDictionary(strings.NewReader(source))
 		if err != nil {
 			panic(err)
 		}
+		keys := make([]nfc.Key, 0, len(report.Keys))
 		for _, key := range report.Keys {
 			if _, exists := seen[key]; exists {
 				continue
@@ -178,7 +185,19 @@ func Builtin() []nfc.Key {
 			seen[key] = struct{}{}
 			keys = append(keys, key)
 		}
+		return keys
 	}
+	core = parse(builtinDictionary)
+	extended = parse(extendedDictionary)
+	return core, extended
+}
+
+// Builtin returns every key NFCX ships with, core first, deduplicated.
+func Builtin() []nfc.Key {
+	core, extended := BuiltinTiers()
+	keys := make([]nfc.Key, 0, len(core)+len(extended))
+	keys = append(keys, core...)
+	keys = append(keys, extended...)
 	return keys
 }
 
@@ -187,16 +206,24 @@ type Store struct {
 	records       map[string]*Record
 	byValue       map[nfc.Key]string
 	verifications map[string]Verification
+	tiers         map[string]int
 	now           func() time.Time
 }
 
 func NewStore() *Store {
 	store := &Store{
 		records: make(map[string]*Record), byValue: make(map[nfc.Key]string),
-		verifications: make(map[string]Verification), now: func() time.Time { return time.Now().UTC() },
+		verifications: make(map[string]Verification), tiers: make(map[string]int),
+		now: func() time.Time { return time.Now().UTC() },
 	}
-	for _, key := range Builtin() {
-		store.addLocked(key, SourceBuiltin)
+	core, extended := BuiltinTiers()
+	for _, key := range core {
+		record, _, _ := store.addLocked(key, SourceBuiltin)
+		store.tiers[record.ID] = TierCore
+	}
+	for _, key := range extended {
+		record, _, _ := store.addLocked(key, SourceBuiltin)
+		store.tiers[record.ID] = TierExtended
 	}
 	return store
 }
@@ -439,6 +466,53 @@ func (s *Store) Verified(cardID string) []Verification {
 func (s *Store) Candidates(cardID string, sector int, keyType nfc.KeyType) []Record {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	return s.candidatesLocked(cardID, sector, keyType)
+}
+
+// CandidatesInTier selects the keys for one dictionary pass. The core pass also
+// carries every key already proven on this card (cheap and likely to repeat);
+// the extended pass carries only the extended tier.
+func (s *Store) CandidatesInTier(cardID string, sector int, keyType nfc.KeyType, extended bool) []Record {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := s.candidatesLocked(cardID, sector, keyType)
+	proven := make(map[string]struct{}, len(s.verifications))
+	for _, match := range s.verifications {
+		if match.CardID == cardID {
+			proven[match.KeyID] = struct{}{}
+		}
+	}
+	out := make([]Record, 0, len(all))
+	for _, record := range all {
+		tier, known := s.tiers[record.ID]
+		if !known {
+			tier = TierCore
+		}
+		_, isProven := proven[record.ID]
+		if extended {
+			if tier != TierExtended {
+				continue
+			}
+		} else if tier != TierCore && !isProven {
+			continue
+		}
+		out = append(out, record)
+	}
+	return out
+}
+
+// Tier reports the dictionary tier of a key ID; unknown keys are core, so
+// user-supplied and imported keys are tried in the first pass.
+func (s *Store) Tier(id string) int {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if tier, ok := s.tiers[id]; ok {
+		return tier
+	}
+	return TierCore
+}
+
+func (s *Store) candidatesLocked(cardID string, sector int, keyType nfc.KeyType) []Record {
 	entries := make([]Record, 0, len(s.records))
 	for _, record := range s.records {
 		entries = append(entries, cloneRecord(*record))
