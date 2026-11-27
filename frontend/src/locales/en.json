@@ -175,5 +175,14 @@
   "workflow.read_ready": "Key recovery completed ({count} verified); ready to read the full card",
   "workflow.save_or_write": "Save changes, or run preflight before writing",
   "workflow.saved": "Working copy saved; you can continue editing",
-  "workflow.loaded": "Read result loaded; save or edit it"
+  "workflow.loaded": "Read result loaded; save or edit it",
+  "staticnested.open": "Static nested (nonce)",
+  "staticnested.title": "Static nonce recovery",
+  "staticnested.warning": "For static / static-encrypted nonce cards (FM11RF08S and friends). Their nested nonce does not change, so mfoc, mfcuk and hardnested all fail; only dual-nonce recovery works.",
+  "staticnested.nonces": "Nonce pairs · uid nt1 ks1 nt2 ks2",
+  "staticnested.hint": "Capture with Proxmark3's staticnested, or enter two lines of uid nt ks. A recovered key only enters the store after it authenticates on this card.",
+  "staticnested.sector": "Sector",
+  "staticnested.keytype": "Key type",
+  "staticnested.run": "Solve and verify",
+  "staticnested.unavailable": "Static solver unavailable"
 }

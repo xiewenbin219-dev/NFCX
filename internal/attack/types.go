@@ -93,6 +93,9 @@ type AttackResult struct {
 	RecoveryError  error
 	OperationError error
 	Artifacts      []AttackArtifact
+	// Keys holds candidate keys produced by an offline solver (static nested).
+	// Nothing here is trusted until the workflow re-authenticates each key.
+	Keys []nfc.Key
 }
 
 func (r AttackResult) Duration() time.Duration {

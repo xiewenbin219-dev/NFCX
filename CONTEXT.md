@@ -23,7 +23,8 @@
 | PN532 上速率 | `third_party/libnfc/patches/0006-pn532-uart-apply-configured-baudrate.patch` + `NFCX_PN532_BAUD`（见 `docs/notes/16-pn532-uart-baud.md`） |
 | CI 出带运行时的 AppImage | `.github/workflows/build-appimage.yml`（push/手动触发），断言 libnfc 导出 `pn53x_set_serial_baudrate` + 四个引擎齐全 + 自检通过 |
 | export 白名单坑 | autotools 用 `-export-symbols-regex` 隐藏符号，补丁需同时改 `Makefile.am` 与 `Makefile.in` |
-| 提交 | `0f5ff05` 字典/闸门、`d0e33fe` 上下文、`4423214` 扫描、`1e5cfcf` 波特率、`854852d` CI、`e80acb8` 导出符号 |
+| static-nested 移植 | `tools/staticnested/`（Proxmark3 `74bcc8d6`，GPL-3.0）+ `internal/attack/staticnested.go` + `internal/workflow/staticnested.go` + `app/staticnested.go` + 前端「静态解卡（nonce）」弹窗 |
+| 提交 | `0f5ff05` 字典/闸门、`d0e33fe` 上下文、`4423214` 扫描、`1e5cfcf` 波特率、`854852d` CI、`e80acb8` 导出符号、`ae64848` 求解器移植、`<本次>` Go/UI 接线 |
 
 ## PCR532 逆向结论（决定后续路线）
 

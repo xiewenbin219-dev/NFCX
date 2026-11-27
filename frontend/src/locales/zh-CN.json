@@ -175,5 +175,14 @@
   "workflow.read_ready": "密钥恢复完成（已验证 {count} 把）；可读取整卡",
   "workflow.save_or_write": "保存修改，或预检后写入",
   "workflow.saved": "工作台已保存；可继续编辑",
-  "workflow.loaded": "读取结果已载入；可保存或编辑"
+  "workflow.loaded": "读取结果已载入；可保存或编辑",
+  "staticnested.open": "静态解卡（nonce）",
+  "staticnested.title": "静态 nonce 解卡",
+  "staticnested.warning": "用于静态 / 静态加密 nonce 卡（如 FM11RF08S）。这些卡的嵌套 nonce 不变，mfoc/mfcuk/hardnested 都无法完成，只有双 nonce 恢复有效。",
+  "staticnested.nonces": "nonce 对 · uid nt1 ks1 nt2 ks2",
+  "staticnested.hint": "可从 Proxmark3 的 staticnested 抓包，或按两行 uid nt ks 填写。求解结果必须在本卡片上通过认证才会入键库。",
+  "staticnested.sector": "扇区",
+  "staticnested.keytype": "密钥类型",
+  "staticnested.run": "求解并验证",
+  "staticnested.unavailable": "静态求解器不可用"
 }

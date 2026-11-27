@@ -8,6 +8,7 @@ import {
   DownloadUpdate, SetAutomaticUpdateDownload, RestartAndApplyUpdate,
   ClearWorkbench, GetEditableBlock, GetKeyCatalog, GetWorkbench, ImportKeyDictionary, LoadDump,
   OpenCommandTerminal, PreflightUIDWrite, PreflightWrite, RefreshDevices, SaveDump,
+  RecoverStaticNested, GetStaticNestedStatus,
   StartKeyRecovery, StartReadCard, StartUIDWrite, StartWrite, UndoWorkbench,
 } from "../wailsjs/go/app/Bindings";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
@@ -98,7 +99,22 @@ root.innerHTML = `
   <dialog class="modal" id="keys-modal"><form method="dialog" class="modal-card keys-card">
     <header><h2 data-i18n="keys.title"></h2><button class="close-button" value="cancel">×</button></header>
     <div class="key-add-row"><input id="key-input" type="text" maxlength="23" autocomplete="off" data-i18n-placeholder="keys.placeholder" /><button class="primary-button" id="add-key-button" value="default" data-i18n="common.add"></button></div><p class="privacy-note" data-i18n="keys.privacy"></p><div class="import-report" id="import-report" role="status" aria-live="polite" hidden></div><div class="catalog-list" id="catalog-list"></div>
-    <footer><button class="ghost-button" id="import-keys-button" value="default" data-i18n="keys.import"></button><button class="ghost-button" id="export-keys-button" value="default" data-i18n="keys.export"></button><button class="secondary-button" value="cancel" data-i18n="common.done"></button></footer>
+    <footer><button class="ghost-button" id="import-keys-button" value="default" data-i18n="keys.import"></button><button class="ghost-button" id="export-keys-button" value="default" data-i18n="keys.export"></button><button class="ghost-button" id="staticnested-button" value="default" data-i18n="staticnested.open"></button><button class="secondary-button" value="cancel" data-i18n="common.done"></button></footer>
+  </form></dialog>
+  <dialog class="modal compact-modal" id="staticnested-modal"><form method="dialog" class="modal-card">
+    <header><h2 data-i18n="staticnested.title"></h2><button class="close-button" value="cancel">×</button></header>
+    <div class="warning-box" data-i18n="staticnested.warning"></div>
+    <label class="field-label" for="staticnested-nonces" data-i18n="staticnested.nonces"></label>
+    <textarea id="staticnested-nonces" rows="3" spellcheck="false" placeholder="461dce03 7eef3586 ffb02eda 322bc14d ffc875ca"></textarea>
+    <small data-i18n="staticnested.hint"></small>
+    <div class="key-add-row">
+      <label class="field-label" for="staticnested-sector" data-i18n="staticnested.sector"></label>
+      <input id="staticnested-sector" type="number" min="0" max="39" value="0" />
+      <label class="field-label" for="staticnested-keytype" data-i18n="staticnested.keytype"></label>
+      <select id="staticnested-keytype"><option value="A">Key A</option><option value="B">Key B</option></select>
+    </div>
+    <div class="import-report" id="staticnested-report" role="status" aria-live="polite" hidden></div>
+    <footer><button class="ghost-button" value="cancel" data-i18n="common.cancel"></button><button class="primary-button" id="staticnested-run-button" type="button" data-i18n="staticnested.run"></button></footer>
   </form></dialog>
   <dialog class="modal" id="preflight-modal"><form method="dialog" class="modal-card preflight-card">
     <header><h2 data-i18n="write.preflight_title"></h2><button class="close-button" value="cancel">×</button></header><div id="preflight-content"></div><label class="confirm-row" id="trailer-confirm-row" hidden><input type="checkbox" id="trailer-confirm" /><span data-i18n="write.trailer_confirm"></span></label><div class="danger-confirm" id="restore-uid-confirm-row" hidden><label class="field-label" for="restore-uid-confirm" data-i18n="write.confirm_uid"></label><input id="restore-uid-confirm" autocomplete="off" placeholder="e.g. 12 34 56 78" /></div><footer><button class="ghost-button" value="cancel" data-i18n="common.cancel"></button><button class="danger-button" id="execute-write-button" type="button" data-i18n="write.execute"></button></footer>
@@ -120,7 +136,7 @@ const deviceSelect = el<HTMLSelectElement>("#device-select"), connectionButton =
 const deviceDetail = el<HTMLDivElement>("#device-detail"), connectionStatus = el<HTMLDivElement>("#connection-status"), cardFacts = el<HTMLDListElement>("#card-facts"), sectorGrid = el<HTMLDivElement>("#sector-key-grid"), tableWrap = el<HTMLDivElement>("#table-wrap"), workbenchMeta = el<HTMLDivElement>("#workbench-meta"), eventLog = el<HTMLOListElement>("#event-log"), recoverySteps = el<HTMLOListElement>("#recovery-steps");
 const cardPresence = el<HTMLSpanElement>("#card-presence"), cardVisual = el<HTMLDivElement>("#card-visual"), keyCounter = el<HTMLSpanElement>("#key-counter"), dirtyBadge = el<HTMLSpanElement>("#dirty-badge"), taskState = el<HTMLSpanElement>("#task-state"), progressBar = el<HTMLSpanElement>("#progress-bar");
 const loadButton = el<HTMLButtonElement>("#load-button"), saveButton = el<HTMLButtonElement>("#save-button"), undoButton = el<HTMLButtonElement>("#undo-button"), clearButton = el<HTMLButtonElement>("#clear-button"), recoverButton = el<HTMLButtonElement>("#recover-button"), readButton = el<HTMLButtonElement>("#read-button"), writeChangesButton = el<HTMLButtonElement>("#write-changes-button"), restoreButton = el<HTMLButtonElement>("#restore-button"), uidWriteButton = el<HTMLButtonElement>("#uid-write-button"), cancelButton = el<HTMLButtonElement>("#cancel-button"), executeWriteButton = el<HTMLButtonElement>("#execute-write-button"), rawLogButton = el<HTMLButtonElement>("#raw-log-button");
-const operationHint = el<HTMLElement>("#operation-hint"), themeButton = el<HTMLButtonElement>("#theme-button"), editorModal = el<HTMLDialogElement>("#editor-modal"), editorTitle = el<HTMLHeadingElement>("#editor-title"), editorWarning = el<HTMLDivElement>("#editor-warning"), hexEditor = el<HTMLTextAreaElement>("#hex-editor"), asciiEditor = el<HTMLInputElement>("#ascii-editor"), accessPanel = el<HTMLDivElement>("#access-panel"), keysModal = el<HTMLDialogElement>("#keys-modal"), keyInput = el<HTMLInputElement>("#key-input"), importReport = el<HTMLDivElement>("#import-report"), catalogList = el<HTMLDivElement>("#catalog-list"), preflightModal = el<HTMLDialogElement>("#preflight-modal"), preflightContent = el<HTMLDivElement>("#preflight-content"), trailerConfirmRow = el<HTMLElement>("#trailer-confirm-row"), trailerConfirm = el<HTMLInputElement>("#trailer-confirm"), restoreUIDConfirmRow = el<HTMLElement>("#restore-uid-confirm-row"), restoreUIDConfirm = el<HTMLInputElement>("#restore-uid-confirm"), restoreOptionsModal = el<HTMLDialogElement>("#restore-options-modal"), restoreWriteUID = el<HTMLInputElement>("#restore-write-uid"), restoreUIDField = el<HTMLElement>("#restore-uid-field"), restoreUIDInput = el<HTMLInputElement>("#restore-uid-input"), uidWriteModal = el<HTMLDialogElement>("#uid-write-modal"), uidWriteInput = el<HTMLInputElement>("#uid-write-input"), uidWritePreview = el<HTMLElement>("#uid-write-preview"), uidWriteConfirmRow = el<HTMLElement>("#uid-write-confirm-row"), uidWriteConfirm = el<HTMLInputElement>("#uid-write-confirm"), uidPreflightButton = el<HTMLButtonElement>("#uid-preflight-button"), uidExecuteButton = el<HTMLButtonElement>("#uid-execute-button"), recoveryConfirmModal = el<HTMLDialogElement>("#recovery-confirm-modal"), confirmRecoveryButton = el<HTMLButtonElement>("#confirm-recovery-button"), recoveryResultModal = el<HTMLDialogElement>("#recovery-result-modal"), recoveryResultTitle = el<HTMLHeadingElement>("#recovery-result-title"), recoveryResultContent = el<HTMLDivElement>("#recovery-result-content"), rawLogModal = el<HTMLDialogElement>("#raw-log-modal"), rawLogContent = el<HTMLPreElement>("#raw-log-content");
+const operationHint = el<HTMLElement>("#operation-hint"), themeButton = el<HTMLButtonElement>("#theme-button"), editorModal = el<HTMLDialogElement>("#editor-modal"), editorTitle = el<HTMLHeadingElement>("#editor-title"), editorWarning = el<HTMLDivElement>("#editor-warning"), hexEditor = el<HTMLTextAreaElement>("#hex-editor"), asciiEditor = el<HTMLInputElement>("#ascii-editor"), accessPanel = el<HTMLDivElement>("#access-panel"), keysModal = el<HTMLDialogElement>("#keys-modal"), keyInput = el<HTMLInputElement>("#key-input"), importReport = el<HTMLDivElement>("#import-report"), catalogList = el<HTMLDivElement>("#catalog-list"), preflightModal = el<HTMLDialogElement>("#preflight-modal"), preflightContent = el<HTMLDivElement>("#preflight-content"), trailerConfirmRow = el<HTMLElement>("#trailer-confirm-row"), trailerConfirm = el<HTMLInputElement>("#trailer-confirm"), restoreUIDConfirmRow = el<HTMLElement>("#restore-uid-confirm-row"), restoreUIDConfirm = el<HTMLInputElement>("#restore-uid-confirm"), restoreOptionsModal = el<HTMLDialogElement>("#restore-options-modal"), restoreWriteUID = el<HTMLInputElement>("#restore-write-uid"), restoreUIDField = el<HTMLElement>("#restore-uid-field"), restoreUIDInput = el<HTMLInputElement>("#restore-uid-input"), uidWriteModal = el<HTMLDialogElement>("#uid-write-modal"), uidWriteInput = el<HTMLInputElement>("#uid-write-input"), uidWritePreview = el<HTMLElement>("#uid-write-preview"), uidWriteConfirmRow = el<HTMLElement>("#uid-write-confirm-row"), uidWriteConfirm = el<HTMLInputElement>("#uid-write-confirm"), uidPreflightButton = el<HTMLButtonElement>("#uid-preflight-button"), uidExecuteButton = el<HTMLButtonElement>("#uid-execute-button"), recoveryConfirmModal = el<HTMLDialogElement>("#recovery-confirm-modal"), confirmRecoveryButton = el<HTMLButtonElement>("#confirm-recovery-button"), recoveryResultModal = el<HTMLDialogElement>("#recovery-result-modal"), recoveryResultTitle = el<HTMLHeadingElement>("#recovery-result-title"), recoveryResultContent = el<HTMLDivElement>("#recovery-result-content"), staticNestedModal = el<HTMLDialogElement>("#staticnested-modal"), staticNestedNonces = el<HTMLTextAreaElement>("#staticnested-nonces"), staticNestedSector = el<HTMLInputElement>("#staticnested-sector"), staticNestedKeyType = el<HTMLSelectElement>("#staticnested-keytype"), staticNestedReport = el<HTMLDivElement>("#staticnested-report"), rawLogModal = el<HTMLDialogElement>("#raw-log-modal"), rawLogContent = el<HTMLPreElement>("#raw-log-content");
 const diagnosticsModal = el<HTMLDialogElement>("#diagnostics-modal"), diagnosticsContent = el<HTMLDivElement>("#diagnostics-content"), diagnosticsButton = el<HTMLButtonElement>("#diagnostics-button"), diagnosticsRefresh = el<HTMLButtonElement>("#diagnostics-refresh"), terminalButton = el<HTMLButtonElement>("#terminal-button"), aboutModal = el<HTMLDialogElement>("#about-modal"), aboutButton = el<HTMLButtonElement>("#about-button"), aboutVersion = el<HTMLElement>("#about-version"), websiteButton = el<HTMLButtonElement>("#website-button"), githubButton = el<HTMLButtonElement>("#github-button"), telemetryToggle = el<HTMLInputElement>("#telemetry-toggle"), updateButton = el<HTMLButtonElement>("#update-button"), updateResult = el<HTMLElement>("#update-result"), updateNotes = el<HTMLElement>("#update-notes"), updateAutoDownload = el<HTMLInputElement>("#update-auto-download"), updateDownloadButton = el<HTMLButtonElement>("#update-download-button"), updateApplyButton = el<HTMLButtonElement>("#update-apply-button"), updateChip = el<HTMLButtonElement>("#update-chip"), telemetryConsentModal = el<HTMLDialogElement>("#telemetry-consent-modal"), telemetryConsent = el<HTMLInputElement>("#telemetry-consent"), telemetryConsentConfirm = el<HTMLButtonElement>("#telemetry-consent-confirm");
 const languageButton = el<HTMLButtonElement>("#language-button");
 
@@ -190,6 +206,12 @@ function diagnosticRow(label: string, value: string, ok?: boolean): HTMLElement 
 function renderDiagnostics(report: DiagnosticReport): void { diagnosticsContent.replaceChildren(); const summary = document.createElement("div"); summary.className = "diagnostic-summary"; summary.dataset.ok = String(report.healthy); summary.append(text("strong", report.healthy ? t("diagnostics.healthy") : t("diagnostics.unhealthy")), text("span", `${report.build.os}/${report.build.architecture} · ${report.generatedAt}`)); const build = document.createElement("section"); build.className = "diagnostic-section"; build.append(text("h3", t("diagnostics.build")), diagnosticRow("NFCX", `${report.build.version}${report.build.dirty ? " (dirty)" : ""}`), diagnosticRow("Commit", report.build.commit), diagnosticRow("Go / Wails", `${report.build.goVersion} / ${report.build.wailsVersion}`), diagnosticRow(t("diagnostics.build_time"), report.build.buildDate)); const native = document.createElement("section"); native.className = "diagnostic-section"; native.append(text("h3", t("diagnostics.nfc_runtime")), diagnosticRow("libnfc", report.libnfc.version || report.libnfc.error || t("status.unavailable"), report.libnfc.available), diagnosticRow(t("diagnostics.enabled_drivers"), report.libnfc.drivers.join(", ") || t("diagnostics.none")), diagnosticRow(t("diagnostics.support_statement"), report.supportedReaders.join("；"))); if (report.currentDevice) native.append(diagnosticRow(t("diagnostics.current_device"), report.currentDevice)); const engines = document.createElement("section"); engines.className = "diagnostic-section"; engines.append(text("h3", t("diagnostics.external_engines"))); report.engines.forEach((item) => engines.append(diagnosticRow(item.name, item.ok ? `${item.version || t("diagnostics.available")}` : item.detail || t("status.unavailable"), item.ok))); const manifest = document.createElement("section"); manifest.className = "diagnostic-section"; manifest.append(text("h3", t("diagnostics.integrity")), diagnosticRow("Runtime manifest", report.manifest.verified ? t("diagnostics.files_verified", { count: report.manifest.files }) : report.manifest.detail || t("diagnostics.failed"), report.manifest.verified)); diagnosticsContent.append(summary, build, native, engines, manifest); }
 async function loadDiagnostics(): Promise<void> { diagnosticsRefresh.disabled = true; diagnosticsContent.replaceChildren(text("div", t("diagnostics.checking"), "empty-small")); try { renderDiagnostics((await GetDiagnostics()) as DiagnosticReport); } catch (error) { diagnosticsContent.replaceChildren(text("div", t("diagnostics.failed_with_error", { error: String(error) }), "preflight-error")); } finally { diagnosticsRefresh.disabled = false; } }
 function clearCatalogReport(): void { importReport.hidden = true; importReport.removeAttribute("data-tone"); importReport.setAttribute("role", "status"); importReport.replaceChildren(); }
+function showStaticNestedReport(message: string, tone: "info" | "error" = "info"): void {
+  staticNestedReport.dataset.tone = tone;
+  staticNestedReport.setAttribute("role", tone === "error" ? "alert" : "status");
+  staticNestedReport.replaceChildren(text("strong", message));
+  staticNestedReport.hidden = false;
+}
 function showCatalogReport(message: string, tone: "info" | "error" = "info"): void { importReport.dataset.tone = tone; importReport.setAttribute("role", tone === "error" ? "alert" : "status"); importReport.replaceChildren(text("strong", message)); importReport.hidden = false; }
 function updateActions(): void {
   const classic = card.present && ["mifare_classic_1k", "mifare_classic_4k"].includes(card.typeCode);
@@ -248,6 +270,46 @@ el<HTMLButtonElement>("#key-manager-button").addEventListener("click", async () 
 el<HTMLButtonElement>("#add-key-button").addEventListener("click", async (event) => { event.preventDefault(); const value = keyInput.value.replace(/\s/g, ""); if (!/^[\da-fA-F]{12}$/.test(value)) { showCatalogReport(t("keys.invalid_format"), "error"); return; } try { renderCatalog((await AddKey(value)) as KeyEntry[]); keyInput.value = ""; showCatalogReport(t("keys.added")); appendLog(t("keys.added")); } catch (error) { showCatalogReport(t("keys.add_failed", { error: String(error) }), "error"); appendLog(t("keys.add_failed", { error: String(error) }), undefined, "error"); } });
 el<HTMLButtonElement>("#import-keys-button").addEventListener("click", async (event) => { event.preventDefault(); try { const report = await ImportKeyDictionary(); if (!report.cancelled) { renderCatalog(report.keys as KeyEntry[]); showCatalogReport(`新增 ${report.added} · 重复 ${report.duplicates} · 非法 ${report.issues.length}`); report.issues.slice(0, 8).forEach((issue) => importReport.append(text("span", `第 ${issue.line} 行：${issue.message}`))); appendLog(`字典导入：新增 ${report.added}，重复 ${report.duplicates}，非法 ${report.issues.length}`); } } catch (error) { showCatalogReport(`导入失败：${String(error)}`, "error"); appendLog(`导入失败：${String(error)}`, undefined, "error"); } });
 el<HTMLButtonElement>("#export-keys-button").addEventListener("click", async (event) => { event.preventDefault(); try { const result = await ExportKeyDictionary(); if (!result.cancelled) appendLog(`已导出 ${result.count} 个密钥至 ${result.path}`); } catch (error) { appendLog(`导出失败：${String(error)}`, undefined, "error"); } });
+el<HTMLButtonElement>("#staticnested-button").addEventListener("click", async (event) => {
+  event.preventDefault();
+  staticNestedReport.hidden = true;
+  try {
+    const status = await GetStaticNestedStatus();
+    if (!status.available) {
+      showStaticNestedReport(`静态求解器不可用：${status.detail || "未找到 staticnested_2nt"}`, "error");
+    }
+  } catch (error) {
+    showStaticNestedReport(`无法检查求解器：${String(error)}`, "error");
+  }
+  staticNestedModal.showModal();
+});
+el<HTMLButtonElement>("#staticnested-run-button").addEventListener("click", async (event) => {
+  event.preventDefault();
+  const nonces = staticNestedNonces.value.trim();
+  if (!nonces) {
+    showStaticNestedReport("请粘贴 uid 与两组 nonce/keystream", "error");
+    return;
+  }
+  const button = el<HTMLButtonElement>("#staticnested-run-button");
+  button.disabled = true;
+  showStaticNestedReport("正在求解并用卡片验证…");
+  try {
+    const result = await RecoverStaticNested({
+      nonces,
+      sector: Number(staticNestedSector.value || "0"),
+      keyType: staticNestedKeyType.value,
+    });
+    renderCatalog(result.keys as KeyEntry[]);
+    const verified = result.verified.length ? result.verified.join("、") : "无";
+    showStaticNestedReport(`候选 ${result.candidates.length} · 已验证 ${result.verified.length}（${verified}）· 尝试 ${result.attempted} 次`);
+    appendLog(`静态解卡：候选 ${result.candidates.length}，已验证 ${result.verified.length}`);
+  } catch (error) {
+    showStaticNestedReport(`静态解卡失败：${String(error)}`, "error");
+    appendLog(`静态解卡失败：${String(error)}`, undefined, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
 loadButton.addEventListener("click", async () => { let discard = false; if (bench.dirty) { discard = window.confirm("当前工作副本有未保存修改。放弃修改并加载其他文件？"); if (!discard) return; } try { renderWorkbench((await LoadDump(discard)) as Workbench); appendLog("Dump 已载入工作台"); } catch (error) { appendLog(`加载失败：${String(error)}`, undefined, "error"); } });
 saveButton.addEventListener("click", async () => { try { const result = await SaveDump(); if (!result.cancelled) appendLog(`已保存 ${result.path}${result.sidecar ? ` 与 ${result.sidecar}` : ""}`); } catch (error) { appendLog(`保存失败：${String(error)}`, undefined, "error"); } });
 undoButton.addEventListener("click", async () => { try { renderWorkbench((await UndoWorkbench()) as Workbench); } catch (error) { appendLog(`撤销失败：${String(error)}`, undefined, "error"); } });

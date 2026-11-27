@@ -141,6 +141,7 @@ type Service struct {
 	mfocAttack       *workflow.MFoCService
 	mfcukPipeline    *workflow.MFCUKPipelineService
 	hardnestedAttack *workflow.HardnestedService
+	staticNested     *workflow.StaticNestedService
 	mfocLocator      *runtimebundle.Locator
 	operations       map[string]*operationTask
 	preflights       map[string]writePreflightRecord
@@ -179,6 +180,9 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 	}, mfocAttack)
 	hardnestedAttack := workflow.NewHardnestedService(manager, manager, keyStore, func(invocation attack.MFoCInvocation) attack.AttackEngine {
 		return attack.NewHardnestedEngine(locator, invocation)
+	})
+	staticNested := workflow.NewStaticNestedService(manager, keyStore, func(invocation attack.StaticNestedInvocation) attack.AttackEngine {
+		return attack.NewStaticNestedEngine(locator, invocation)
 	})
 	keyScanner := workflow.NewKeyScanService(manager, keyStore)
 	dumpService := workflow.NewDumpService(manager)
@@ -220,6 +224,7 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 		mfocAttack:       mfocAttack,
 		mfcukPipeline:    mfcukPipeline,
 		hardnestedAttack: hardnestedAttack,
+		staticNested:     staticNested,
 		mfocLocator:      locator,
 		operations:       make(map[string]*operationTask),
 		preflights:       make(map[string]writePreflightRecord),

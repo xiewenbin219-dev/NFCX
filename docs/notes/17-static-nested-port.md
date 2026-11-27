@@ -47,11 +47,40 @@ CI 里两处把关：
 - `Check` 工作流（Linux/macOS）：`make -C tools/staticnested verify`
 - `Build AppImage` 工作流：构建进 runtime，并断言打进 app 的三个工具能跑出 `ffffffffff01`
 
+## Go 侧接线（已完成）
+
+| 位置 | 内容 |
+|---|---|
+| `internal/attack/staticnested.go` | `StaticNestedEngine`：解析输入、拼参数、跑求解器、用 ANSI 感知的正则解析候选 |
+| `internal/workflow/staticnested.go` | `StaticNestedService.Recover`：**先求解、再用真实卡片认证每个候选**，只有认证通过才写键库 |
+| `app/staticnested.go` | `RecoverStaticNested` 绑定 + DTO：校验 nonce 里的 UID 与在场卡片一致 |
+| `frontend/src/main.ts` | 密钥库新增「静态解卡（nonce）」按钮 + 弹窗（nonce 粘贴、扇区、Key A/B） |
+| 文案 | `staticnested.*` 9 个键，中英各一份 |
+
+输入格式（UI 与绑定一致）：
+
+```
+uid nt1 ks1 nt2 ks2          # 一行五个字段
+# 或两行
+uid nt1 ks1
+uid nt2 ks2
+```
+
+多行输入时取前两条有效行。数值是 32 位十六进制，可带 `0x`。
+
 ## 还没做的（明确列出）
 
-1. **nonce 采集**。求解器是离线的，输入 `(uid, nt, ks)`。PN532 侧抓这两组数据需要
-   mfoc 里 `mf_enhanced_auth` 那套原始帧 + parity 控制，NFCX 的 libnfc 绑定目前
-   没有暴露「带 parity 的裸 transceive」。这是下一步的主体工作。
-2. **Go 侧接线**：把工具接成一个 attack engine（`internal/attack/staticnested.go`），
-   并在 `key_recovery` 的第 4 步（hardnested 之后）加一条 static 分支。
-3. 真机验证需要一张静态 nonce 卡 + PN532。
+1. **nonce 采集**。求解器离线，输入 `(uid, nt, ks)`。PN532 侧自动抓这两组数据需要
+   mfoc 里 `mf_enhanced_auth` 那套原始帧 + parity 控制；NFCX 的 libnfc 绑定还没暴露
+   「带 parity 的裸 transceive」。目前 nonce 由 Proxmark3 / 变色龙 / 抓包工具提供，
+   再从界面粘贴或导入。
+2. 真机验证需要一张静态 nonce 卡 + PN532（本机没有）。
+
+## 验证
+
+```bash
+make -C tools/staticnested verify                     # 4 个上游向量
+go test ./internal/attack/ -run StaticNested -v       # 真二进制跑出 ffffffffff01
+go test ./internal/workflow/ -run TestStaticNested -v # 候选必须认证通过才入库
+npm --prefix frontend run build                       # UI 编译
+```
