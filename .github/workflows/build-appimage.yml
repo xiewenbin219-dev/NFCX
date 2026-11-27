@@ -1,0 +1,168 @@
+name: Build AppImage
+
+# Always-on packaging pipeline: every push to master (and any manual run) builds
+# the pinned NFC runtime, the Wails application, and a real AppImage that
+# carries libnfc + mfoc + mfcuk + mfoc-hardnested. Release signing stays in
+# release.yml.
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version label for the artifact name
+        required: false
+        default: 0.1.0-dev
+  push:
+    branches:
+      - master
+    paths-ignore:
+      - "docs/**"
+      - "**.md"
+      - "website/**"
+
+permissions:
+  contents: read
+
+env:
+  GO_VERSION: 1.25.1
+  NODE_VERSION: 24.8.0
+  WAILS_VERSION: 2.15.0
+
+jobs:
+  linux-amd64:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-go@v6
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Resolve build metadata
+        id: meta
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            version="${{ inputs.version }}"
+            [[ -n "$version" ]] || version="0.1.0-dev"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "commit=$GITHUB_SHA" >> "$GITHUB_OUTPUT"
+          echo "build_date=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      - name: Install pinned build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            autoconf automake build-essential libtool liblzma-dev \
+            libgtk-3-dev libwebkit2gtk-4.1-dev patchelf pkg-config squashfs-tools
+
+      - name: Install frontend and Wails
+        run: |
+          npm ci --prefix frontend
+          go install github.com/wailsapp/wails/v2/cmd/wails@v${WAILS_VERSION}
+
+      # Cache key covers the patch series, so the libnfc baud-rate patch
+      # invalidates the cached runtime instead of silently shipping old bits.
+      - name: Restore pinned native runtime cache
+        id: native-runtime
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            .cache/toolchain
+            build/toolchain/linux-amd64
+            runtime/linux-amd64
+          key: nfcx-native-v2-linux-amd64-${{ hashFiles('scripts/toolchain/**', 'third_party/libnfc/**', 'third_party/mfoc/**', 'third_party/mfcuk/**', 'third_party/mfoc-hardnested/**') }}
+
+      - name: Build pinned native runtime
+        if: steps.native-runtime.outputs.cache-hit != 'true'
+        run: |
+          make libnfc-build libnfc-verify libnfc-smoke
+          make mfoc-build mfcuk-build hardnested-build
+
+      - name: Save pinned native runtime cache
+        if: steps.native-runtime.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            .cache/toolchain
+            build/toolchain/linux-amd64
+            runtime/linux-amd64
+          key: ${{ steps.native-runtime.outputs.cache-primary-key }}
+
+      - name: Verify cached native runtime
+        if: steps.native-runtime.outputs.cache-hit == 'true'
+        run: make libnfc-verify libnfc-smoke mfoc-verify mfcuk-verify hardnested-verify
+
+      - name: Assert the runtime carries the baud-rate patch
+        shell: bash
+        run: |
+          set -euo pipefail
+          lib=runtime/linux-amd64/libnfc.so
+          test -f "$lib" || { echo "libnfc runtime is missing: $lib" >&2; exit 1; }
+          symbols="$(nm -D --defined-only "$lib")"
+          if ! grep -q 'pn53x_set_serial_baudrate' <<<"$symbols"; then
+            echo 'runtime libnfc.so does not export pn53x_set_serial_baudrate' >&2
+            echo 'the 0006 baud-rate patch was not applied' >&2
+            exit 1
+          fi
+          for engine in mfoc mfcuk mfoc-hardnested nfc-mfsetuid; do
+            test -x "runtime/linux-amd64/$engine" || { echo "missing runtime engine: $engine" >&2; exit 1; }
+          done
+
+      - name: Test native build and packages
+        run: make libnfc-binding-test
+
+      - name: Build and stage application
+        run: make build VERSION="${{ steps.meta.outputs.version }}" COMMIT="${{ steps.meta.outputs.commit }}" BUILD_DATE="${{ steps.meta.outputs.build_date }}" DIRTY=false
+
+      - name: Verify the staged app bundles the runtime
+        shell: bash
+        run: |
+          set -euo pipefail
+          app=build/bin/NFCX-linux-amd64
+          runtime="$app/runtime/linux-amd64"
+          test -x "$app/NFCX" || { echo "application binary is missing" >&2; exit 1; }
+          for engine in mfoc mfcuk mfoc-hardnested nfc-mfsetuid; do
+            test -x "$runtime/$engine" || { echo "staged app is missing runtime engine: $engine" >&2; exit 1; }
+          done
+          test -e "$runtime/libnfc.so" || { echo "staged app is missing libnfc.so" >&2; exit 1; }
+          nm -D --defined-only "$runtime/libnfc.so" | grep -q pn53x_set_serial_baudrate \
+            || { echo "staged libnfc.so is missing the baud-rate patch" >&2; exit 1; }
+
+      - name: Seal runtime manifest
+        run: scripts/release/generate-manifest.sh "${{ steps.meta.outputs.version }}" "${{ steps.meta.outputs.commit }}"
+
+      - name: Verify packaged self-check
+        run: build/bin/NFCX-linux-amd64/NFCX --self-check --json
+
+      - name: Reject developer paths
+        run: go run ./cmd/nfcx-release scan-paths -root build/bin/NFCX-linux-amd64 -needle "$GITHUB_WORKSPACE"
+
+      - name: Create AppImage
+        run: scripts/release/package-unix.sh "${{ steps.meta.outputs.version }}"
+
+      - name: Smoke test the AppImage
+        shell: bash
+        run: |
+          set -euo pipefail
+          image=$(ls dist/*.AppImage | head -1)
+          test -n "$image" || { echo "no AppImage was produced" >&2; exit 1; }
+          APPIMAGE_EXTRACT_AND_RUN=1 "$image" --self-check --json
+          ls -lh "$image"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NFCX-${{ steps.meta.outputs.version }}-linux-amd64-appimage
+          path: dist/*.AppImage
+          if-no-files-found: error
+          retention-days: 30
