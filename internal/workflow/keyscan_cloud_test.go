@@ -60,8 +60,16 @@ func TestKeyScanUsesCloudDictionary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(result.Matches) != 32 {
-		t.Fatalf("matches = %d, want 32", len(result.Matches))
+	// The cloud tier stops at the first hit: Nested is the cheap way to get the
+	// remaining sectors, so a full 32-slot sweep would be wasted work.
+	if len(result.Matches) == 0 {
+		t.Fatal("cloud dictionary produced no match")
+	}
+	if len(result.Matches) >= 32 {
+		t.Fatalf("scan kept going after a cloud hit: %d matches", len(result.Matches))
+	}
+	if result.CloudHits == 0 {
+		t.Fatal("CloudHits not reported")
 	}
 	if result.NeedsAttack {
 		t.Fatal("a cloud hit must clear NeedsAttack")
@@ -73,8 +81,8 @@ func TestKeyScanUsesCloudDictionary(t *testing.T) {
 		t.Fatalf("no cloud-phase progress emitted: %v", phases)
 	}
 	// The recovered key must exist in the store with a verification record.
-	if matches := store.Verified(keys.CardID(card)); len(matches) != 32 {
-		t.Fatalf("stored verifications = %d, want 32", len(matches))
+	if matches := store.Verified(keys.CardID(card)); len(matches) != len(result.Matches) {
+		t.Fatalf("stored verifications = %d, matches = %d", len(matches), len(result.Matches))
 	}
 }
 

@@ -66,6 +66,11 @@ type KeyScanResult struct {
 
 	// CloudAttempted counts how many cloud keys were tried.
 	CloudAttempted int
+
+	// CloudHits counts slots resolved by the cloud dictionary. Once it is
+	// non-zero the caller is expected to stop dictionary work and let
+	// Nested/StaticNested derive the remaining sectors from one known key.
+	CloudHits int
 }
 
 // Scan phases reported through KeyScanProgress.Phase.
@@ -159,7 +164,7 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, false))
 		}
 		exhausted, passErr := s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-			KeyScanPhaseCore, coreSource, done, tried, deadline, &result, emit)
+			KeyScanPhaseCore, coreSource, false, done, tried, deadline, &result, emit)
 		if passErr != nil {
 			return passErr
 		}
@@ -176,7 +181,7 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 				return cloudCandidates(request.CloudKeys.Top(cloudLimit))
 			}
 			exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-				KeyScanPhaseCloud, cloudSource, done, tried, deadline, &result, emit)
+				KeyScanPhaseCloud, cloudSource, true, done, tried, deadline, &result, emit)
 			if passErr != nil {
 				return passErr
 			}
@@ -189,14 +194,16 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 			result.NeedsAttack = true
 			return nil
 		}
-		if request.SkipExtendedDictionary {
+		if request.SkipExtendedDictionary || result.CloudHits > 0 {
+			// One cloud key is enough: Nested/StaticNested derives the rest far
+			// faster than grinding the extended list across every slot.
 			return nil
 		}
 		extendedSource := func(sector int, keyType nfc.KeyType) []scanCandidate {
 			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, true))
 		}
 		exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-			KeyScanPhaseExtended, extendedSource, done, tried, deadline, &result, emit)
+			KeyScanPhaseExtended, extendedSource, false, done, tried, deadline, &result, emit)
 		if passErr != nil {
 			return passErr
 		}
@@ -245,13 +252,18 @@ func (s *KeyScanService) scanPass(
 	sectors int,
 	phase string,
 	source func(sector int, keyType nfc.KeyType) []scanCandidate,
+	stopOnHit bool,
 	done map[scanSlot]struct{},
 	tried func(scanSlot, nfc.Key) bool,
 	deadline time.Time,
 	result *KeyScanResult,
 	emit func(KeyScanProgress),
 ) (bool, error) {
+	hit := false
 	for sector := 0; sector < sectors; sector++ {
+		if stopOnHit && hit {
+			return false, nil
+		}
 		block, blockErr := layout.FirstBlock(sector)
 		if blockErr != nil {
 			continue
@@ -299,6 +311,10 @@ func (s *KeyScanService) scanPass(
 					progress.Matched = true
 					progress.Found = len(result.Matches)
 					done[slot] = struct{}{}
+					if phase == KeyScanPhaseCloud {
+						result.CloudHits++
+					}
+					hit = true
 					emit(progress)
 					break
 				}
