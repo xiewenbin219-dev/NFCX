@@ -21,7 +21,9 @@
 | 字典分档 | `internal/keys/store.go` `BuiltinTiers` / `CandidatesInTier` / `Tier` |
 | 选卡去重 | 每扇区一次 `selectExpectedCard`（原为每条候选一次），仅异常时重选重试一次 |
 | PN532 上速率 | `third_party/libnfc/patches/0006-pn532-uart-apply-configured-baudrate.patch` + `NFCX_PN532_BAUD`（见 `docs/notes/16-pn532-uart-baud.md`） |
-| 提交 | `0f5ff05` 字典/闸门、`d0e33fe` 上下文、`4423214` 扫描、`<本次>` libnfc 波特率 |
+| CI 出带运行时的 AppImage | `.github/workflows/build-appimage.yml`（push/手动触发），断言 libnfc 导出 `pn53x_set_serial_baudrate` + 四个引擎齐全 + 自检通过 |
+| export 白名单坑 | autotools 用 `-export-symbols-regex` 隐藏符号，补丁需同时改 `Makefile.am` 与 `Makefile.in` |
+| 提交 | `0f5ff05` 字典/闸门、`d0e33fe` 上下文、`4423214` 扫描、`1e5cfcf` 波特率、`854852d` CI、`e80acb8` 导出符号 |
 
 ## PCR532 逆向结论（决定后续路线）
 
@@ -39,7 +41,9 @@
 1. **static nested**：私有 fork 才有，上游没有；需自研或找社区 fork（`mf_enhanced_auth_static` 同名实现）。
 2. **mfkey32/64**：需要 reader↔tag 认证帧，PN532 侧采集路径未打通。
 3. **硬卡（FM11RF08S 静态加密 nonce）**：libnfc 系无解，只有 Proxmark3 staticnested / unfamous。
-4. **CI 未接 native toolchain**：`.github/workflows` 仍是上游原版，构建出的 AppImage 尚未包含 libnfc/mfoc/mfcuk/mfoc-hardnested 运行时。
+4. ~~CI 未接 native toolchain~~ —— 已完成：`Build AppImage` workflow 每次 push 产出
+   `NFCX-<version>-linux-amd64.AppImage`（9.2 MB），内含 libnfc 1.8.0 + mfoc + mfcuk +
+   mfoc-hardnested + nfc-mfsetuid。
 
 ## 验证命令
 
