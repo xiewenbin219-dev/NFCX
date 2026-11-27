@@ -81,7 +81,14 @@ type KeyRecoveryRequest struct {
 	DarksideTimeout   time.Duration
 	NestedTimeout     time.Duration
 	HardnestedTimeout time.Duration
-	TemporaryPolicy   attack.TemporaryPolicy
+
+	// CloudKeys is an optional external dictionary used by the step-1 scan.
+	CloudKeys *keys.CloudKeys
+	// CloudLimit bounds how many cloud keys step 1 may try.
+	CloudLimit int
+	// ScanBudget bounds the whole step-1 dictionary scan.
+	ScanBudget      time.Duration
+	TemporaryPolicy attack.TemporaryPolicy
 }
 
 type KeyRecoveryResult struct {
@@ -170,7 +177,12 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 	emitter := keyRecoveryEmitter(emit)
 
 	updateRecoveryStep(&result, emitter, 1, KeyRecoveryRunning, 0, false, "第 1/5 步：扫描历史记录、用户字典和常见密钥")
-	result.Scan, err = s.scanner.Scan(ctx, KeyScanRequest{Card: request.Card}, func(progress KeyScanProgress) {
+	result.Scan, err = s.scanner.Scan(ctx, KeyScanRequest{
+		Card:       request.Card,
+		CloudKeys:  request.CloudKeys,
+		CloudLimit: request.CloudLimit,
+		TimeBudget: request.ScanBudget,
+	}, func(progress KeyScanProgress) {
 		emitter(KeyRecoveryEvent{
 			Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning,
 			Progress: recoveryScanProgress(layout, progress.Sector, progress.KeyType),

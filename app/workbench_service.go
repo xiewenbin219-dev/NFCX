@@ -289,7 +289,10 @@ func (s *Service) StartKeyScan(discardDirty bool) (TaskDTO, error) {
 	}
 	card := snapshot.Card.Clone()
 	return s.startPreparedOperation("keyscan", "扫描已知密钥", s.clearWorkbench, func(ctx context.Context, taskID string) error {
-		result, err := s.keyScanner.Scan(ctx, workflow.KeyScanRequest{Card: card}, func(progress workflow.KeyScanProgress) {
+		cloudKeys, cloudLimit, scanBudget := s.cloud.snapshot()
+		result, err := s.keyScanner.Scan(ctx, workflow.KeyScanRequest{
+			Card: card, CloudKeys: cloudKeys, CloudLimit: cloudLimit, TimeBudget: scanBudget,
+		}, func(progress workflow.KeyScanProgress) {
 			message := fmt.Sprintf("Sector %d · Key %s · 已尝试 %d · 已找到 %d", progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
 			if progress.Matched {
 				message = fmt.Sprintf("Sector %d Key %s 已验证", progress.Sector, keyTypeName(progress.KeyType))

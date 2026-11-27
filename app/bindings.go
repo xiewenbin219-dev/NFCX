@@ -123,6 +123,22 @@ func (b *Bindings) StartUIDWrite(request UIDWriteStartRequestDTO) (TaskDTO, erro
 	return b.service.StartUIDWrite(request)
 }
 
+// GetCloudDictionaryStatus reports the optional external key dictionary.
+func (b *Bindings) GetCloudDictionaryStatus() CloudDictionaryDTO {
+	return b.service.CloudDictionaryStatus()
+}
+
+// SetCloudDictionaryPath loads (or clears, when empty) the external key
+// dictionary at runtime.
+func (b *Bindings) SetCloudDictionaryPath(path string) (CloudDictionaryDTO, error) {
+	return b.service.SetCloudDictionaryPath(path)
+}
+
+// SetCloudKeyLimit bounds how many dictionary keys a scan tries.
+func (b *Bindings) SetCloudKeyLimit(limit int) (CloudDictionaryDTO, error) {
+	return b.service.SetCloudKeyLimit(limit)
+}
+
 func (b *Bindings) GetExternalEngineFixtureStatus() ExternalEngineStatusDTO {
 	return b.service.ExternalEngineFixtureStatus()
 }

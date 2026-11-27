@@ -142,6 +142,7 @@ type Service struct {
 	mfcukPipeline    *workflow.MFCUKPipelineService
 	hardnestedAttack *workflow.HardnestedService
 	staticNested     *workflow.StaticNestedService
+	cloud            *cloudDictionary
 	mfocLocator      *runtimebundle.Locator
 	operations       map[string]*operationTask
 	preflights       map[string]writePreflightRecord
@@ -181,6 +182,7 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 	hardnestedAttack := workflow.NewHardnestedService(manager, manager, keyStore, func(invocation attack.MFoCInvocation) attack.AttackEngine {
 		return attack.NewHardnestedEngine(locator, invocation)
 	})
+	cloud := newCloudDictionary()
 	staticNested := workflow.NewStaticNestedService(manager, keyStore, func(invocation attack.StaticNestedInvocation) attack.AttackEngine {
 		return attack.NewStaticNestedEngine(locator, invocation)
 	})
@@ -225,6 +227,7 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 		mfcukPipeline:    mfcukPipeline,
 		hardnestedAttack: hardnestedAttack,
 		staticNested:     staticNested,
+		cloud:            cloud,
 		mfocLocator:      locator,
 		operations:       make(map[string]*operationTask),
 		preflights:       make(map[string]writePreflightRecord),
@@ -575,4 +578,28 @@ func errorCodeName(code nfc.ErrorCode) string {
 	default:
 		return ""
 	}
+}
+
+// CloudDictionaryStatus reports the external key dictionary state.
+func (s *Service) CloudDictionaryStatus() CloudDictionaryDTO {
+	if s == nil || s.cloud == nil {
+		return CloudDictionaryDTO{}
+	}
+	return s.cloud.status()
+}
+
+// SetCloudDictionaryPath loads or clears the external key dictionary.
+func (s *Service) SetCloudDictionaryPath(path string) (CloudDictionaryDTO, error) {
+	if s == nil || s.cloud == nil {
+		return CloudDictionaryDTO{}, nil
+	}
+	return s.cloud.setPath(path)
+}
+
+// SetCloudKeyLimit changes how many dictionary keys a scan may try.
+func (s *Service) SetCloudKeyLimit(limit int) (CloudDictionaryDTO, error) {
+	if s == nil || s.cloud == nil {
+		return CloudDictionaryDTO{}, nil
+	}
+	return s.cloud.setLimit(limit)
 }

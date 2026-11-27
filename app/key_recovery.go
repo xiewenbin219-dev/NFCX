@@ -37,10 +37,12 @@ func (s *Service) StartKeyRecovery(input KeyRecoveryStartRequestDTO) (TaskDTO, e
 	}
 
 	return s.startPreparedOperation("key_recovery", "自动恢复密钥", s.clearWorkbench, func(ctx context.Context, taskID string) error {
+		cloudKeys, cloudLimit, scanBudget := s.cloud.snapshot()
 		result, runErr := s.keyRecovery.Run(ctx, workflow.KeyRecoveryRequest{
 			TaskID: taskID, Card: card, Device: deviceInfo, Authorized: true,
 			DarksideTimeout: time.Hour, NestedTimeout: 30 * time.Minute, HardnestedTimeout: 6 * time.Hour,
 			TemporaryPolicy: attack.CleanupAlways,
+			CloudKeys:       cloudKeys, CloudLimit: cloudLimit, ScanBudget: scanBudget,
 		}, func(event workflow.KeyRecoveryEvent) {
 			s.emitOperation(keyRecoveryEventDTO(taskID, event))
 		})

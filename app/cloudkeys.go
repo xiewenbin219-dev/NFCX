@@ -1,0 +1,167 @@
+package app
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/BennyThink/NFCX/internal/keys"
+	"github.com/BennyThink/NFCX/internal/workflow"
+)
+
+// CloudDictionaryDTO reports the state of the optional large key dictionary
+// (PCR532 ships one as key.bin). NFCX never bundles it: it is user-supplied.
+type CloudDictionaryDTO struct {
+	Path      string `json:"path"`
+	Loaded    bool   `json:"loaded"`
+	Keys      int    `json:"keys"`
+	Limit     int    `json:"limit"`
+	BudgetSec int    `json:"budgetSeconds"`
+	Detail    string `json:"detail,omitempty"`
+}
+
+type cloudDictionary struct {
+	mu     sync.RWMutex
+	keys   *keys.CloudKeys
+	limit  int
+	budget time.Duration
+	path   string
+	err    string
+}
+
+func newCloudDictionary() *cloudDictionary {
+	limit := workflow.DefaultCloudLimit
+	if value := strings.TrimSpace(os.Getenv("NFCX_CLOUD_TOP")); value != "" {
+		if parsed, err := atoiPositive(value); err == nil {
+			limit = parsed
+		}
+	}
+	budget := time.Duration(0)
+	if value := strings.TrimSpace(os.Getenv("NFCX_SCAN_BUDGET")); value != "" {
+		if seconds, err := atoiPositive(value); err == nil {
+			budget = time.Duration(seconds) * time.Second
+		}
+	}
+	cloud := &cloudDictionary{limit: limit, budget: budget}
+	if path := cloud.resolvePath(); path != "" {
+		cloud.load(path)
+	}
+	return cloud
+}
+
+// resolvePath honours NFCX_CLOUD_KEYS first, then looks for key.bin in the usual
+// places so a desktop user can drop the file in and get the fast path without
+// configuring anything.
+func (c *cloudDictionary) resolvePath() string {
+	if path := strings.TrimSpace(os.Getenv("NFCX_CLOUD_KEYS")); path != "" {
+		return path
+	}
+	candidates := make([]string, 0, 4)
+	if executable, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(executable), "key.bin"))
+	}
+	if dir, err := os.UserConfigDir(); err == nil {
+		candidates = append(candidates, filepath.Join(dir, "nfcx", "key.bin"))
+	}
+	if dir, err := os.UserHomeDir(); err == nil {
+		candidates = append(candidates,
+			filepath.Join(dir, ".local", "share", "nfcx", "key.bin"),
+			filepath.Join(dir, ".nfcx", "key.bin"))
+	}
+	for _, candidate := range candidates {
+		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+			return candidate
+		}
+	}
+	return ""
+}
+
+func (c *cloudDictionary) load(path string) {
+	cloud, err := keys.LoadCloudDictionary(path)
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if err != nil {
+		c.keys = nil
+		c.path = path
+		c.err = err.Error()
+		fmt.Fprintf(os.Stderr, "NFCX cloud dictionary: %v\n", err)
+		return
+	}
+	c.keys = cloud
+	c.path = path
+	c.err = ""
+	fmt.Fprintf(os.Stderr, "%s (limit %d, budget %s)\n", cloud.Summary(), c.limit, c.budget)
+}
+
+func (c *cloudDictionary) snapshot() (*keys.CloudKeys, int, time.Duration) {
+	if c == nil {
+		return nil, workflow.DefaultCloudLimit, 0
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.keys, c.limit, c.budget
+}
+
+func (c *cloudDictionary) status() CloudDictionaryDTO {
+	if c == nil {
+		return CloudDictionaryDTO{Limit: workflow.DefaultCloudLimit, Detail: "cloud dictionary: not configured"}
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	dto := CloudDictionaryDTO{Limit: c.limit, BudgetSec: int(c.budget / time.Second), Path: c.path, Detail: c.err}
+	if c.keys != nil {
+		dto.Loaded = true
+		dto.Keys = c.keys.Len()
+		dto.Detail = c.keys.Summary()
+	}
+	return dto
+}
+
+// setPath swaps the dictionary at runtime; an empty path unloads it.
+func (c *cloudDictionary) setPath(path string) (CloudDictionaryDTO, error) {
+	path = strings.TrimSpace(path)
+	if path == "" {
+		c.mu.Lock()
+		c.keys = nil
+		c.path = ""
+		c.err = ""
+		c.mu.Unlock()
+		return c.status(), nil
+	}
+	cloud, err := keys.LoadCloudDictionary(path)
+	if err != nil {
+		return c.status(), err
+	}
+	c.mu.Lock()
+	c.keys = cloud
+	c.path = path
+	c.err = ""
+	c.mu.Unlock()
+	return c.status(), nil
+}
+
+func (c *cloudDictionary) setLimit(limit int) (CloudDictionaryDTO, error) {
+	if limit < 0 {
+		return c.status(), fmt.Errorf("cloud key limit must not be negative")
+	}
+	c.mu.Lock()
+	if limit == 0 {
+		c.limit = workflow.DefaultCloudLimit
+	} else {
+		c.limit = limit
+	}
+	c.mu.Unlock()
+	return c.status(), nil
+}
+
+func atoiPositive(value string) (int, error) {
+	var parsed int
+	_, err := fmt.Sscanf(value, "%d", &parsed)
+	if err != nil || parsed <= 0 {
+		return 0, fmt.Errorf("not a positive integer: %q", value)
+	}
+	return parsed, nil
+}

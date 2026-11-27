@@ -2,6 +2,7 @@ package workflow
 
 import (
 	"context"
+	"encoding/hex"
 	"errors"
 	"time"
 
@@ -16,6 +17,19 @@ type KeyScanRequest struct {
 	// SkipExtendedDictionary stops after the core tier even when it did match
 	// some sectors.
 	SkipExtendedDictionary bool
+
+	// CloudKeys is an optional large external dictionary (PCR532 ships one as
+	// key.bin). It is tried after the core tier and bounded by CloudLimit,
+	// because a scan must not brute-force millions of keys.
+	CloudKeys *keys.CloudKeys
+
+	// CloudLimit caps how many cloud keys are attempted (default
+	// DefaultCloudLimit).
+	CloudLimit int
+
+	// TimeBudget stops a scan that is taking too long and reports
+	// BudgetExhausted so the caller can fall through to an attack.
+	TimeBudget time.Duration
 }
 
 type KeyScanMatch struct {
@@ -43,16 +57,28 @@ type KeyScanResult struct {
 	Matches   []KeyScanMatch
 	Cancelled bool
 
-	// NeedsAttack reports that the core dictionary missed every sector, so the
-	// extended list was skipped and the caller should move on to an attack.
+	// NeedsAttack reports that no dictionary tier authenticated any sector, so
+	// the caller should move on to Darkside/Nested.
 	NeedsAttack bool
+
+	// BudgetExhausted reports that the time budget stopped the scan early.
+	BudgetExhausted bool
+
+	// CloudAttempted counts how many cloud keys were tried.
+	CloudAttempted int
 }
 
 // Scan phases reported through KeyScanProgress.Phase.
 const (
 	KeyScanPhaseCore     = "core"
+	KeyScanPhaseCloud    = "cloud"
 	KeyScanPhaseExtended = "extended"
 )
+
+// DefaultCloudLimit bounds a cloud dictionary pass. At 921600 baud one
+// authentication costs well under a millisecond, so 2000 keys across 32 slots is
+// tens of seconds; raising it trades time for coverage.
+const DefaultCloudLimit = 2000
 
 // scanSlot identifies one authenticatable slot on the card.
 type scanSlot struct {
@@ -70,13 +96,22 @@ func NewKeyScanService(devices ReaderExecutor, store *keys.Store) *KeyScanServic
 	return &KeyScanService{devices: devices, keys: store, now: func() time.Time { return time.Now().UTC() }}
 }
 
+// scanCandidate is one key to try for a slot. RecordID is empty for keys that
+// are not in the store yet (cloud dictionary entries).
+type scanCandidate struct {
+	key      nfc.Key
+	recordID string
+	source   keys.Source
+}
+
 // Scan authenticates each Key A/Key B slot using known candidates. Successful
 // matches are committed to the store before progress is emitted, so cancellation
 // never rolls back already confirmed work.
 //
-// The scan runs the core dictionary first and stops entirely when it matches
-// nothing: every candidate costs a full authentication round trip, so a card
-// that rejects the whole core tier is an attack target, not a dictionary target.
+// Tiers run cheapest-and-most-likely first: shipped core defaults, then the
+// optional cloud dictionary (bounded), then the extended list. A card that
+// rejects everything is an attack target, not a dictionary target, so the scan
+// stops instead of grinding.
 func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit func(KeyScanProgress)) (KeyScanResult, error) {
 	request.Card = request.Card.Clone()
 	result := KeyScanResult{Card: request.Card.Clone()}
@@ -90,16 +125,65 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 	if emit == nil {
 		emit = func(KeyScanProgress) {}
 	}
+	cloudLimit := request.CloudLimit
+	if cloudLimit <= 0 {
+		cloudLimit = DefaultCloudLimit
+	}
 	cardID := keys.CardID(request.Card)
 	sectors, _ := layout.SectorCount()
-	// Slots resolved by the core pass are never retried in the extended pass:
-	// each retry would be a guaranteed authentication failure.
+
+	// Slots resolved by an earlier tier are never retried, and a key already
+	// rejected for a slot is never retried by a later tier.
 	done := make(map[scanSlot]struct{}, sectors*2)
 	attempted := make(map[scanSlot]map[string]struct{}, sectors*2)
+	tried := func(slot scanSlot, key nfc.Key) bool {
+		set := attempted[slot]
+		if set == nil {
+			set = make(map[string]struct{}, 64)
+			attempted[slot] = set
+		}
+		token := hex.EncodeToString(key[:])
+		if _, exists := set[token]; exists {
+			return true
+		}
+		set[token] = struct{}{}
+		return false
+	}
+	deadline := time.Time{}
+	if request.TimeBudget > 0 {
+		deadline = time.Now().Add(request.TimeBudget)
+	}
 
 	err = s.devices.WithReader(ctx, func(operationCtx context.Context, reader nfc.Reader) error {
-		if passErr := s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors, false, done, attempted, &result, emit); passErr != nil {
+		coreSource := func(sector int, keyType nfc.KeyType) []scanCandidate {
+			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, false))
+		}
+		exhausted, passErr := s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
+			KeyScanPhaseCore, coreSource, done, tried, deadline, &result, emit)
+		if passErr != nil {
 			return passErr
+		}
+		if exhausted {
+			result.BudgetExhausted = true
+			return nil
+		}
+		if len(result.Matches) == 0 && request.CloudKeys == nil {
+			result.NeedsAttack = true
+			return nil
+		}
+		if request.CloudKeys != nil && request.CloudKeys.Len() > 0 {
+			cloudSource := func(int, nfc.KeyType) []scanCandidate {
+				return cloudCandidates(request.CloudKeys.Top(cloudLimit))
+			}
+			exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
+				KeyScanPhaseCloud, cloudSource, done, tried, deadline, &result, emit)
+			if passErr != nil {
+				return passErr
+			}
+			if exhausted {
+				result.BudgetExhausted = true
+				return nil
+			}
 		}
 		if len(result.Matches) == 0 {
 			result.NeedsAttack = true
@@ -108,17 +192,50 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 		if request.SkipExtendedDictionary {
 			return nil
 		}
-		return s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors, true, done, attempted, &result, emit)
+		extendedSource := func(sector int, keyType nfc.KeyType) []scanCandidate {
+			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, true))
+		}
+		exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
+			KeyScanPhaseExtended, extendedSource, done, tried, deadline, &result, emit)
+		if passErr != nil {
+			return passErr
+		}
+		if exhausted {
+			result.BudgetExhausted = true
+		}
+		return nil
 	})
 	if errors.Is(err, context.Canceled) || errors.Is(err, nfc.ErrCanceled) {
 		result.Cancelled = true
 	}
-	if len(result.Matches) == 0 {
+	if len(result.Matches) == 0 && err == nil {
 		result.NeedsAttack = true
 	}
 	return result, err
 }
 
+func storeCandidates(records []keys.Record) []scanCandidate {
+	out := make([]scanCandidate, 0, len(records))
+	for _, record := range records {
+		source := keys.SourceUserInput
+		if len(record.Sources) != 0 {
+			source = record.Sources[0]
+		}
+		out = append(out, scanCandidate{key: record.Value, recordID: record.ID, source: source})
+	}
+	return out
+}
+
+func cloudCandidates(list []nfc.Key) []scanCandidate {
+	out := make([]scanCandidate, 0, len(list))
+	for _, key := range list {
+		out = append(out, scanCandidate{key: key, source: keys.SourceFileImport})
+	}
+	return out
+}
+
+// scanPass walks every unresolved slot with the candidates of one tier. It
+// returns exhausted=true when the time budget stopped it.
 func (s *KeyScanService) scanPass(
 	ctx context.Context,
 	reader nfc.Reader,
@@ -126,16 +243,14 @@ func (s *KeyScanService) scanPass(
 	cardID string,
 	layout mifare.Layout,
 	sectors int,
-	extended bool,
+	phase string,
+	source func(sector int, keyType nfc.KeyType) []scanCandidate,
 	done map[scanSlot]struct{},
-	attempted map[scanSlot]map[string]struct{},
+	tried func(scanSlot, nfc.Key) bool,
+	deadline time.Time,
 	result *KeyScanResult,
 	emit func(KeyScanProgress),
-) error {
-	phase := KeyScanPhaseCore
-	if extended {
-		phase = KeyScanPhaseExtended
-	}
+) (bool, error) {
 	for sector := 0; sector < sectors; sector++ {
 		block, blockErr := layout.FirstBlock(sector)
 		if blockErr != nil {
@@ -144,47 +259,43 @@ func (s *KeyScanService) scanPass(
 		// One card selection per sector instead of one per candidate: a
 		// selection is a full anticollision round trip and dominated scan cost.
 		if err := selectExpectedCard(ctx, reader, card); err != nil {
-			return err
+			return false, err
 		}
 		for _, keyType := range []nfc.KeyType{nfc.KeyTypeA, nfc.KeyTypeB} {
 			slot := scanSlot{sector: sector, keyType: keyType}
 			if _, resolved := done[slot]; resolved {
 				continue
 			}
-			tried := attempted[slot]
-			if tried == nil {
-				tried = make(map[string]struct{}, 64)
-				attempted[slot] = tried
-			}
-			for _, candidate := range s.keys.CandidatesInTier(cardID, sector, keyType, extended) {
-				if _, already := tried[candidate.ID]; already {
+			for _, candidate := range source(sector, keyType) {
+				if err := ctx.Err(); err != nil {
+					return false, err
+				}
+				if !deadline.IsZero() && time.Now().After(deadline) {
+					return true, nil
+				}
+				if tried(slot, candidate.key) {
 					continue
 				}
-				if err := ctx.Err(); err != nil {
-					return err
-				}
-				tried[candidate.ID] = struct{}{}
 				result.Attempted++
-				authErr := reader.Authenticate(ctx, byte(block), keyType, candidate.Value)
+				if phase == KeyScanPhaseCloud {
+					result.CloudAttempted++
+				}
+				authErr := reader.Authenticate(ctx, byte(block), keyType, candidate.key)
 				progress := KeyScanProgress{
 					Sector: sector, KeyType: keyType, Attempted: result.Attempted,
-					Found: len(result.Matches), KeyID: candidate.ID, Phase: phase,
+					Found: len(result.Matches), KeyID: candidate.recordID,
+					Source: candidate.source, Phase: phase,
 				}
 				if authErr == nil {
-					if err := s.keys.Verify(cardID, sector, keyType, candidate.ID); err != nil {
-						return err
-					}
-					verifiedAt := time.Now().UTC()
-					if s.now != nil {
-						verifiedAt = s.now()
-					}
-					if len(candidate.Sources) != 0 {
-						progress.Source = candidate.Sources[0]
+					recordID, verifyErr := s.acceptKey(cardID, sector, keyType, candidate)
+					if verifyErr != nil {
+						return false, verifyErr
 					}
 					result.Matches = append(result.Matches, KeyScanMatch{
-						Sector: sector, KeyType: keyType, KeyID: candidate.ID,
-						Source: progress.Source, VerifiedAt: verifiedAt,
+						Sector: sector, KeyType: keyType, KeyID: recordID,
+						Source: candidate.source, VerifiedAt: s.verifiedAt(),
 					})
+					progress.KeyID = recordID
 					progress.Matched = true
 					progress.Found = len(result.Matches)
 					done[slot] = struct{}{}
@@ -198,13 +309,37 @@ func (s *KeyScanService) scanPass(
 				// The card may have been moved or the reader reset: re-select
 				// once and retry this candidate before failing the scan.
 				if err := selectExpectedCard(ctx, reader, card); err != nil {
-					return err
+					return false, err
 				}
-				if retryErr := reader.Authenticate(ctx, byte(block), keyType, candidate.Value); retryErr != nil {
-					return retryErr
+				if retryErr := reader.Authenticate(ctx, byte(block), keyType, candidate.key); retryErr != nil {
+					return false, retryErr
 				}
 			}
 		}
 	}
-	return nil
+	return false, nil
+}
+
+// acceptKey stores a successful key (adding cloud entries on the fly) and marks
+// the slot verified.
+func (s *KeyScanService) acceptKey(cardID string, sector int, keyType nfc.KeyType, candidate scanCandidate) (string, error) {
+	recordID := candidate.recordID
+	if recordID == "" {
+		record, _, err := s.keys.Add(candidate.key, keys.SourceFileImport)
+		if err != nil {
+			return "", err
+		}
+		recordID = record.ID
+	}
+	if err := s.keys.Verify(cardID, sector, keyType, recordID); err != nil {
+		return "", err
+	}
+	return recordID, nil
+}
+
+func (s *KeyScanService) verifiedAt() time.Time {
+	if s.now != nil {
+		return s.now()
+	}
+	return time.Now().UTC()
 }
