@@ -61,3 +61,14 @@ grep -rn "SupportsDarkside" internal/nfc/card.go internal/attack/mfcuk.go intern
 - Go 1.26.5，Flutter 3.47.6（`/home/xwb/data/flutter`，本轮弃用），appimagetool `/home/xwb/.local/bin`
 - 代理 `http://127.0.0.1:7890`（GitHub 直连不稳时使用）
 - 仓库级 git 身份：`xiewenbin219-dev <dev@localhost>`（全局未配置）
+
+## PCR532「秒解」逆向（2026-11-27，见 docs/notes/18-pcr532-cloud-dictionary.md）
+
+- 反编译 `pcr532.apk`（jadx 1.5.7，12,027,903 B / md5 b60a6146d82bbb978d53772c9f278f6b）。
+- 秒解本质 = **云密钥库**：`MfocConsoleActivity` 下载 `http://129.204.205.124/sec/key.bin`，
+  再跑自有 mfoc 分支的 `-m key.bin`；每张卡解完后由 `sec/db.php` 回传 UID+密钥（众包喂库）。
+- `key.bin` 实测：11,480,358 B = 1,913,393 条 6 字节裸记录，去重后 **1,862,298** 把，按命中频次排序，无 UID 索引。
+- 其它加速点：`SetSerialBaudRate`（PN532 提到 921600）、`mfkey32`（静态 nonce）、`mfcuk` 全加密爆破后转 nested。
+- NFCX 侧实现：`internal/keys/cloud.go` + keyscan 三档（内置 → 云字典限 N 把 → 扩展）+ `TimeBudget`；
+  `app/cloudkeys.go` 运行时装载（`NFCX_CLOUD_KEYS` > 可执行文件旁 key.bin > `~/.config/nfcx/key.bin`）；
+  键库面板有「云字典」区域（路径 / 加载 / 卸载 / 每轮上限）。不上传任何数据，不内置该字典。
