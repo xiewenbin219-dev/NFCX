@@ -1,0 +1,54 @@
+# NFCX (Flutter 重写实验 → 回归原版 UI) — 续做上下文
+
+最后更新：2026-11-27
+
+## 目标
+
+把 `BennyThink/NFCX`（Go + Wails 的 MIFARE Classic 桌面工具）做成**能力最强的解卡工具**。
+
+**方向变更（2026-11-27，用户指令）**：放弃 Flutter 前端，UI 回归上游原版 Wails 前端（`frontend/` 未改动）。
+`flutter_app/` 为本轮实验产物，待删除确认中；`cmd/nfcx-engine` + `internal/engine` 为无头 sidecar（非 Flutter 依赖），暂保留以便脚本化与 CI 冒烟。
+
+## 已完成
+
+| 项 | 证据 |
+|---|---|
+| 内置字典 57 → **703** 把 | `internal/keys/data/extended.dic`（646 新增，源自 PCR532 APK `assets/default_keys.txt` 677 把），`go test ./internal/keys` 通过 |
+| 读卡器闸门放宽 | `internal/device/manager.go`：`pn532_uart/i2c/spi/pn53x_usb` 全开，另有 `NFCX_ATTACK_ANY_READER=1` 兜底 |
+| Darkside 不再限 1K | `internal/nfc/card.go` 新增 `SupportsDarkside`（Mini/1K/4K），`internal/attack/mfcuk.go` 与 `internal/workflow/key_recovery.go` 同步 |
+| static-nonce 快速失败 | `internal/attack/nonce.go` `detectStaticNonce`，接入 `mfoc.go` 与 `hardnested.go`，避免 6 小时空转 |
+| 提交 | `0f5ff05 attack: ship the extended dictionary and remove the engine-side gates` |
+
+## PCR532 逆向结论（决定后续路线）
+
+样本：`http://120.24.245.232/app/pcr532.apk`，12,027,903 B，md5 `b60a6146d82bbb978d53772c9f278f6b`，
+解包副本在 `~/.hermes/profiles/normal/cache/scratch/rev/apk_x/`。
+
+- 原生层 = libnfc 全家桶：`libnfc / libmfoc / libmfcuk / libhard / libcrapto1 / libmfkey32{,v2} / libmfkey64 / libpn53x_prng_check / libemulate / libnfclist / libmfclassic / libtermux`，4 个 ABI。
+- `libmfoc.so` 为**魔改版**：含 `static_nest_bool`、`mf_enhanced_auth_static[_s1/_s2]`、`nfc_initiator_mifare_cmd_static`、`static_card`、`testDarkside`、`attackmfkeys`，以及 `PCR532 hardnested:hard %012llx %d A %d A` 回灌字符串。
+- `libhard.so` 命名空间 `cn/rrg/natives/HardnestedTools`（RRG / Proxmark3 系）。
+- 字典 677 把；Darkside 模板 `assets/mfcuk_tmpl_{ratb,oyster,skgt}.mfd`。
+- 上游 `nfc-tools/mfoc` master **没有** `static_nest`（已核实 `src/mfoc.c` 抓取），属私有 fork。
+
+## 仍未具备（按收益排序）
+
+1. **static nested**：私有 fork 才有，上游没有；需自研或找社区 fork（`mf_enhanced_auth_static` 同名实现）。
+2. **mfkey32/64**：需要 reader↔tag 认证帧，PN532 侧采集路径未打通。
+3. **硬卡（FM11RF08S 静态加密 nonce）**：libnfc 系无解，只有 Proxmark3 staticnested / unfamous。
+4. **CI 未接 native toolchain**：`.github/workflows` 仍是上游原版，构建出的 AppImage 尚未包含 libnfc/mfoc/mfcuk/mfoc-hardnested 运行时。
+
+## 验证命令
+
+```bash
+cd /home/xwb/data/hermes/project/nfcx-flutter
+go build ./... && go test ./...
+python3 -c "import re,glob;ks={l.strip().upper() for f in glob.glob('internal/keys/data/*.dic') for l in open(f) if re.fullmatch(r'[0-9A-Fa-f]{12}',l.strip())};print(len(ks))"
+grep -n attackDrivers -A6 internal/device/manager.go
+grep -rn "SupportsDarkside" internal/nfc/card.go internal/attack/mfcuk.go internal/workflow/key_recovery.go
+```
+
+## 环境
+
+- Go 1.26.5，Flutter 3.47.6（`/home/xwb/data/flutter`，本轮弃用），appimagetool `/home/xwb/.local/bin`
+- 代理 `http://127.0.0.1:7890`（GitHub 直连不稳时使用）
+- 仓库级 git 身份：`xiewenbin219-dev <dev@localhost>`（全局未配置）
