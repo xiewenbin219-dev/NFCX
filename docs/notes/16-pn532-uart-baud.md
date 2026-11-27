@@ -26,6 +26,12 @@ connstring 写多少。
   再把主机串口切过去，等 20 ms 后重跑 `pn53x_check_communication`。
 - 完全 opt-in：不带速度的 connstring 行为不变。
 
+另外 `libnfc/Makefile.am` / `Makefile.in` 的 `-export-symbols-regex` 是导出白名单，
+只放行 `^nfc_|^iso14443a_|^iso14443b_|^str_nfc_|pn53x_transceive|…`。新入口不在白名单里会
+被 autotools 构建藏掉（cmake 构建不受影响，所以本地 cmake 能过、CI 报缺失——第一次
+CI 就是这么挂的）。补丁因此同时改这两个文件；release tarball 自带预生成的
+`Makefile.in`，两个都得改。
+
 已验证：补丁按 `series` 顺序在纯净 1.8.0 源码上 `patch --dry-run` 全部通过；
 cmake 构建后的 `libnfc.so` 导出 `pn53x_set_serial_baudrate`。
 
