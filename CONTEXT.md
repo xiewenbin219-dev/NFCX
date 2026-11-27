@@ -72,3 +72,10 @@ grep -rn "SupportsDarkside" internal/nfc/card.go internal/attack/mfcuk.go intern
 - NFCX 侧实现：`internal/keys/cloud.go` + keyscan 三档（内置 → 云字典限 N 把 → 扩展）+ `TimeBudget`；
   `app/cloudkeys.go` 运行时装载（`NFCX_CLOUD_KEYS` > 可执行文件旁 key.bin > `~/.config/nfcx/key.bin`）；
   键库面板有「云字典」区域（路径 / 加载 / 卸载 / 每轮上限）。不上传任何数据，不内置该字典。
+
+## mfkey32 / mfkey32v2（2026-11-27，见 docs/notes/19-mfkey32-port.md）
+
+- 上游 `proxmark3@74bcc8d` 的 `tools/mfc/card_reader/mfkey32{,v2}.c` 原样移植，SHA-256 入 `sources.lock`。
+- `internal/attack/mfkey32.go` 解析 6 字（mfkey32）/ 7 字（mfkey32v2）或 `key=value` 形式的采样。
+- `internal/workflow/mfkey32.go` 先离线求解，再用真卡认证，通过才写键库；UID 不匹配直接拒绝。
+- UIKit：密钥库 →「采样解卡（mfkey32）」；CI 打包后跑上游向量，`make -C tools/staticnested verify` 也覆盖。
