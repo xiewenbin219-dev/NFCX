@@ -14,6 +14,9 @@ import (
 
 func mfkey32Trace(t *testing.T) attack.Mfkey32Trace {
 	t.Helper()
+	if _, err := attack.Mfkey32Path(nil, attack.Mfkey32Classic); err != nil {
+		t.Skipf("mfkey32 solver is not built on this platform: %v", err)
+	}
 	trace, err := attack.ParseMfkey32Input("57DA41DA 01200145 7B70C62C 909121F2 F9206A8B 908B8981")
 	if err != nil {
 		t.Fatal(err)

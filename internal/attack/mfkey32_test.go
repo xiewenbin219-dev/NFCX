@@ -72,6 +72,9 @@ func TestMfkey32RecoversUpstreamVectors(t *testing.T) {
 			if trace.Variant != testCase.variant {
 				t.Fatalf("variant = %s, want %s", trace.Variant, testCase.variant)
 			}
+			if _, pathErr := attack.Mfkey32Path(nil, testCase.variant); pathErr != nil {
+				t.Skipf("solver is not built on this platform: %v", pathErr)
+			}
 			engine := attack.NewMfkey32Engine(nil, trace)
 			result, err := engine.Run(context.Background(), attack.AttackRequest{Timeout: 60e9}, nil)
 			if err != nil {

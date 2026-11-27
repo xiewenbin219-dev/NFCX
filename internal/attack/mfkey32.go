@@ -126,14 +126,17 @@ func Mfkey32Path(locator *runtimebundle.Locator, variant Mfkey32Variant) (string
 		}
 	}
 	prefixes := []string{"", "..", filepath.Join("..", ".."), filepath.Join("..", "..", "..")}
+	names := []string{name, name + ".exe"}
 	for _, prefix := range prefixes {
-		candidate := filepath.Join(prefix, "tools", "staticnested", "out", name)
-		if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
-			absolute, absErr := filepath.Abs(candidate)
-			if absErr != nil {
-				continue
+		for _, fileName := range names {
+			candidate := filepath.Join(prefix, "tools", "staticnested", "out", fileName)
+			if info, err := os.Stat(candidate); err == nil && !info.IsDir() {
+				absolute, absErr := filepath.Abs(candidate)
+				if absErr != nil {
+					continue
+				}
+				return absolute, nil
 			}
-			return absolute, nil
 		}
 	}
 	return "", fmt.Errorf("%s solver is not available in the bundled runtime", name)
