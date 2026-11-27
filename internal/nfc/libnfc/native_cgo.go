@@ -73,6 +73,9 @@ func (cgoNative) listDevices() ([]nfc.DeviceInfo, nativeResult) {
 			(*C.char)(unsafe.Pointer(&record.connstring[0])),
 			C.int(record.connstring_length),
 		)
+		// NFCX_PN532_BAUD raises the UART link above libnfc's 115200 default;
+		// the libnfc patch sends SetSerialBaudRate to the chip first.
+		connString = ApplyUARTBaud(connString, RequestedUARTBaud())
 		devices = append(devices, nfc.DeviceInfo{Name: connString, ConnString: connString})
 	}
 	return devices, result

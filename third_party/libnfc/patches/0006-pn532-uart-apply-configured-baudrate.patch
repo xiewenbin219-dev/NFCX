@@ -1,0 +1,112 @@
+From: NFCX maintainers
+Subject: [PATCH] let pn532_uart reach the configured baud rate
+Upstream-Status: Pending
+Reference: https://github.com/nfc-tools/libnfc/blob/libnfc-1.8.0/libnfc/drivers/pn532_uart.c#L241
+
+nfc_open() applies the connstring speed to the host serial port only. The
+PN532 itself stays at 115200 until it receives SetSerialBaudRate, so a
+connstring such as pn532_uart:/dev/ttyUSB0:921600 silently ran at 115200 and
+every frame cost ~10x more time than it needed to.
+
+Send SetSerialBaudRate (0x10) at the default speed, then move the host port
+to the requested speed and re-run the communication check. The path is opt-in:
+a connstring without an explicit speed keeps the previous behaviour.
+
+--- a/libnfc/chips/pn53x.h	2026-11-27 22:09:10.731272015 +0800
++++ b/libnfc/chips/pn53x.h	2026-11-27 22:09:10.776051123 +0800
+@@ -318,6 +318,7 @@
+ int    pn53x_set_property_int(struct nfc_device *pnd, const nfc_property property, const int value);
+ int    pn53x_set_property_bool(struct nfc_device *pnd, const nfc_property property, const bool bEnable);
+ 
++int    pn53x_set_serial_baudrate(struct nfc_device *pnd, const uint32_t speed);
+ int    pn53x_check_communication(struct nfc_device *pnd);
+ int    pn53x_idle(struct nfc_device *pnd);
+ 
+--- a/libnfc/chips/pn53x.c	2026-11-27 22:09:10.729443594 +0800
++++ b/libnfc/chips/pn53x.c	2026-11-27 22:09:10.777241257 +0800
+@@ -1021,6 +1021,51 @@
+ }
+ 
+ int
++pn53x_set_serial_baudrate(struct nfc_device *pnd, const uint32_t speed)
++{
++  uint8_t ui8Baud;
++  switch (speed) {
++    case 9600:
++      ui8Baud = 0;
++      break;
++    case 19200:
++      ui8Baud = 1;
++      break;
++    case 38400:
++      ui8Baud = 2;
++      break;
++    case 57600:
++      ui8Baud = 3;
++      break;
++    case 115200:
++      ui8Baud = 4;
++      break;
++    case 230400:
++      ui8Baud = 5;
++      break;
++    case 460800:
++      ui8Baud = 6;
++      break;
++    case 921600:
++      ui8Baud = 7;
++      break;
++    case 1152000:
++      ui8Baud = 8;
++      break;
++    default:
++      return NFC_EINVARG;
++  }
++  uint8_t abtCmd[] = { SetSerialBaudRate, ui8Baud };
++  int res = pn53x_transceive(pnd, abtCmd, sizeof(abtCmd), NULL, 0, -1);
++  if (res < 0) {
++    return res;
++  }
++  // The chip switches only after acknowledging, so the caller must move the
++  // host port to the same speed immediately after this returns.
++  return NFC_SUCCESS;
++}
++
++int
+ pn53x_check_communication(struct nfc_device *pnd)
+ {
+   const uint8_t abtCmd[] = { Diagnose, 0x00, 'l', 'i', 'b', 'n', 'f', 'c' };
+--- a/libnfc/drivers/pn532_uart.c	2026-11-27 22:09:10.732884456 +0800
++++ b/libnfc/drivers/pn532_uart.c	2026-11-27 22:09:31.223909355 +0800
+@@ -295,6 +295,31 @@
+     return NULL;
+   }
+ 
++  // A connstring speed above the default asks for a faster link. The chip stays
++  // at 115200 until it is told otherwise, so send SetSerialBaudRate and only
++  // then move the host port: this is what makes the UART path faster than
++  // 115200 baud.
++  if (ndd.speed != PN532_UART_DEFAULT_SPEED) {
++    if (pn53x_set_serial_baudrate(pnd, ndd.speed) < 0) {
++      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "Unable to set the PN532 serial baud rate to %" PRIu32, ndd.speed);
++      pn532_uart_close(pnd);
++      return NULL;
++    }
++    uart_set_speed(DRIVER_DATA(pnd)->port, ndd.speed);
++    // The chip needs a moment to switch its own divider before the first frame.
++#ifdef _WIN32
++    Sleep(20);
++#else
++    usleep(20000);
++#endif
++    if (pn53x_check_communication(pnd) < 0) {
++      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "pn53x_check_communication failed at %" PRIu32 " baud", ndd.speed);
++      pn532_uart_close(pnd);
++      return NULL;
++    }
++    log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_INFO, "PN532 UART running at %" PRIu32 " baud", ndd.speed);
++  }
++
+   pn53x_init(pnd);
+   return pnd;
+ }

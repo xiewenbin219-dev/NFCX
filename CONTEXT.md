@@ -17,7 +17,11 @@
 | 读卡器闸门放宽 | `internal/device/manager.go`：`pn532_uart/i2c/spi/pn53x_usb` 全开，另有 `NFCX_ATTACK_ANY_READER=1` 兜底 |
 | Darkside 不再限 1K | `internal/nfc/card.go` 新增 `SupportsDarkside`（Mini/1K/4K），`internal/attack/mfcuk.go` 与 `internal/workflow/key_recovery.go` 同步 |
 | static-nonce 快速失败 | `internal/attack/nonce.go` `detectStaticNonce`，接入 `mfoc.go` 与 `hardnested.go`，避免 6 小时空转 |
-| 提交 | `0f5ff05 attack: ship the extended dictionary and remove the engine-side gates` |
+| 两阶段字典扫描 | `internal/workflow/keyscan.go`：核心档命中为零就停，报 `NeedsAttack` 直接转攻击；每扇区只选卡一次 |
+| 字典分档 | `internal/keys/store.go` `BuiltinTiers` / `CandidatesInTier` / `Tier` |
+| 选卡去重 | 每扇区一次 `selectExpectedCard`（原为每条候选一次），仅异常时重选重试一次 |
+| PN532 上速率 | `third_party/libnfc/patches/0006-pn532-uart-apply-configured-baudrate.patch` + `NFCX_PN532_BAUD`（见 `docs/notes/16-pn532-uart-baud.md`） |
+| 提交 | `0f5ff05` 字典/闸门、`d0e33fe` 上下文、`4423214` 扫描、`<本次>` libnfc 波特率 |
 
 ## PCR532 逆向结论（决定后续路线）
 
