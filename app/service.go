@@ -142,6 +142,7 @@ type Service struct {
 	mfcukPipeline    *workflow.MFCUKPipelineService
 	hardnestedAttack *workflow.HardnestedService
 	staticNested     *workflow.StaticNestedService
+	mfkey32          *workflow.Mfkey32Service
 	cloud            *cloudDictionary
 	mfocLocator      *runtimebundle.Locator
 	operations       map[string]*operationTask
@@ -186,6 +187,9 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 	staticNested := workflow.NewStaticNestedService(manager, keyStore, func(invocation attack.StaticNestedInvocation) attack.AttackEngine {
 		return attack.NewStaticNestedEngine(locator, invocation)
 	})
+	mfkey32 := workflow.NewMfkey32Service(manager, keyStore, func(trace attack.Mfkey32Trace) attack.AttackEngine {
+		return attack.NewMfkey32Engine(locator, trace)
+	})
 	keyScanner := workflow.NewKeyScanService(manager, keyStore)
 	dumpService := workflow.NewDumpService(manager)
 	keyRecovery := workflow.NewKeyRecoveryService(keyScanner, keyStore, mfcukPipeline, mfocAttack, hardnestedAttack, dumpService)
@@ -227,6 +231,7 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 		mfcukPipeline:    mfcukPipeline,
 		hardnestedAttack: hardnestedAttack,
 		staticNested:     staticNested,
+		mfkey32:          mfkey32,
 		cloud:            cloud,
 		mfocLocator:      locator,
 		operations:       make(map[string]*operationTask),

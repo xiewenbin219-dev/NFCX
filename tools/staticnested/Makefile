@@ -14,7 +14,7 @@ OUT ?= out
 DEST ?=
 
 SHARED_SRCS := src/nested_util.c src/crapto1.c src/crypto1.c src/bucketsort.c
-TOOLS := staticnested_2nt staticnested_1nt staticnested_0nt
+TOOLS := staticnested_2nt staticnested_1nt staticnested_0nt mfkey32 mfkey32v2
 
 .PHONY: all verify clean install
 
@@ -42,6 +42,18 @@ verify: all
 	check ff315fe7 ffc1364d 03; \
 	check d742a617 d7f2f337 04; \
 	echo "staticnested verify: 4 vectors recovered the expected keys"
+	@set -eu; \
+	mfkeycheck() { \
+	  tool="$$1"; want="$$2"; shift 2; \
+	  out="$$( ./$(OUT)/$$tool $$* 2>&1 )"; \
+	  printf '%s\n' "$$out" | grep -qi "Found Key: \[$$want\]" || { \
+	    echo "$$tool verify failed for '$$*', expected $$want" >&2; \
+	    echo "$$out" >&2; exit 1; }; \
+	}; \
+	mfkeycheck mfkey32 ffffffffffff 57DA41DA 01200145 7B70C62C 909121F2 F9206A8B 908B8981; \
+	mfkeycheck mfkey32v2 a0a1a2a3a4a5 12345678 1AD8DF2B 1D316024 620EF048 30D6CB07 C52077E2 837AC61A; \
+	mfkeycheck mfkey32v2 ffffffffffff 52B0F519 5417D1F8 4D545EA7 E15AC8C2 A1BA88C6 DAC1A7F4 5AE5C37F; \
+	echo "mfkey verify: 3 upstream vectors recovered the expected keys"
 
 install: all
 	@test -n "$(DEST)" || { echo "install requires DEST=<runtime dir>" >&2; exit 2; }

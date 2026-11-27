@@ -123,6 +123,14 @@ func (b *Bindings) StartUIDWrite(request UIDWriteStartRequestDTO) (TaskDTO, erro
 	return b.service.StartUIDWrite(request)
 }
 
+// RecoverMfkey32 solves one reader-authentication capture and verifies it.
+func (b *Bindings) RecoverMfkey32(request Mfkey32RecoverRequestDTO) (Mfkey32RecoverResultDTO, error) {
+	return b.service.RecoverMfkey32(request)
+}
+
+// GetMfkey32Status reports whether the bundled solvers are runnable.
+func (b *Bindings) GetMfkey32Status() ExternalEngineStatusDTO { return b.service.Mfkey32Status() }
+
 // GetCloudDictionaryStatus reports the optional external key dictionary.
 func (b *Bindings) GetCloudDictionaryStatus() CloudDictionaryDTO {
 	return b.service.CloudDictionaryStatus()

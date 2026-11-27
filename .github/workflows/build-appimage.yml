@@ -133,12 +133,18 @@ jobs:
         run: |
           set -euo pipefail
           runtime=build/bin/NFCX-linux-amd64/runtime/linux-amd64
-          for tool in staticnested_2nt staticnested_1nt staticnested_0nt; do
+          for tool in staticnested_2nt staticnested_1nt staticnested_0nt mfkey32 mfkey32v2; do
             test -x "$runtime/$tool" || { echo "staged app is missing $tool" >&2; exit 1; }
           done
           out="$("$runtime/staticnested_2nt" 461dce03 7eef3586 ffb02eda 322bc14d ffc875ca 2>&1)"
           printf '%s\n' "$out" | grep -qi 'ffffffffff01' \
             || { echo 'staticnested_2nt failed its known vector' >&2; echo "$out"; exit 1; }
+          out="$("$runtime/mfkey32" 57DA41DA 01200145 7B70C62C 909121F2 F9206A8B 908B8981 2>&1)"
+          printf '%s\n' "$out" | grep -qi 'Found Key: \[ffffffffffff\]' \
+            || { echo 'mfkey32 failed its known vector' >&2; echo "$out"; exit 1; }
+          out="$("$runtime/mfkey32v2" 12345678 1AD8DF2B 1D316024 620EF048 30D6CB07 C52077E2 837AC61A 2>&1)"
+          printf '%s\n' "$out" | grep -qi 'Found Key: \[a0a1a2a3a4a5\]' \
+            || { echo 'mfkey32v2 failed its known vector' >&2; echo "$out"; exit 1; }
 
       - name: Verify the staged app bundles the runtime
         shell: bash

@@ -10,6 +10,7 @@ import {
   GetCloudDictionaryStatus, SetCloudDictionaryPath, SetCloudKeyLimit,
   OpenCommandTerminal, PreflightUIDWrite, PreflightWrite, RefreshDevices, SaveDump,
   RecoverStaticNested, GetStaticNestedStatus,
+  RecoverMfkey32, GetMfkey32Status,
   StartKeyRecovery, StartReadCard, StartUIDWrite, StartWrite, UndoWorkbench,
 } from "../wailsjs/go/app/Bindings";
 import { BrowserOpenURL, EventsOn } from "../wailsjs/runtime/runtime";
@@ -112,7 +113,7 @@ root.innerHTML = `
       <small class="privacy-note" data-i18n="cloudkeys.hint"></small>
     </div>
     <p class="privacy-note" data-i18n="keys.privacy"></p><div class="import-report" id="import-report" role="status" aria-live="polite" hidden></div><div class="catalog-list" id="catalog-list"></div>
-    <footer><button class="ghost-button" id="import-keys-button" value="default" data-i18n="keys.import"></button><button class="ghost-button" id="export-keys-button" value="default" data-i18n="keys.export"></button><button class="ghost-button" id="staticnested-button" value="default" data-i18n="staticnested.open"></button><button class="secondary-button" value="cancel" data-i18n="common.done"></button></footer>
+    <footer><button class="ghost-button" id="import-keys-button" value="default" data-i18n="keys.import"></button><button class="ghost-button" id="export-keys-button" value="default" data-i18n="keys.export"></button><button class="ghost-button" id="staticnested-button" value="default" data-i18n="staticnested.open"></button><button class="ghost-button" id="mfkey32-button" value="default" data-i18n="mfkey32.open"></button><button class="secondary-button" value="cancel" data-i18n="common.done"></button></footer>
   </form></dialog>
   <dialog class="modal compact-modal" id="staticnested-modal"><form method="dialog" class="modal-card">
     <header><h2 data-i18n="staticnested.title"></h2><button class="close-button" value="cancel">×</button></header>
@@ -128,6 +129,21 @@ root.innerHTML = `
     </div>
     <div class="import-report" id="staticnested-report" role="status" aria-live="polite" hidden></div>
     <footer><button class="ghost-button" value="cancel" data-i18n="common.cancel"></button><button class="primary-button" id="staticnested-run-button" type="button" data-i18n="staticnested.run"></button></footer>
+  </form></dialog>
+  <dialog class="modal compact-modal" id="mfkey32-modal"><form method="dialog" class="modal-card">
+    <header><h2 data-i18n="mfkey32.title"></h2><button class="close-button" value="cancel">×</button></header>
+    <div class="warning-box" data-i18n="mfkey32.warning"></div>
+    <label class="field-label" for="mfkey32-trace" data-i18n="mfkey32.trace"></label>
+    <textarea id="mfkey32-trace" rows="3" spellcheck="false" placeholder="57DA41DA 01200145 7B70C62C 909121F2 F9206A8B 908B8981"></textarea>
+    <small data-i18n="mfkey32.hint"></small>
+    <div class="key-add-row">
+      <label class="field-label" for="mfkey32-sector" data-i18n="mfkey32.sector"></label>
+      <input id="mfkey32-sector" type="number" min="0" max="39" value="0" />
+      <label class="field-label" for="mfkey32-keytype" data-i18n="mfkey32.keytype"></label>
+      <select id="mfkey32-keytype"><option value="A">Key A</option><option value="B">Key B</option></select>
+    </div>
+    <div class="import-report" id="mfkey32-report" role="status" aria-live="polite" hidden></div>
+    <footer><button class="ghost-button" value="cancel" data-i18n="common.cancel"></button><button class="primary-button" id="mfkey32-run-button" type="button" data-i18n="mfkey32.run"></button></footer>
   </form></dialog>
   <dialog class="modal" id="preflight-modal"><form method="dialog" class="modal-card preflight-card">
     <header><h2 data-i18n="write.preflight_title"></h2><button class="close-button" value="cancel">×</button></header><div id="preflight-content"></div><label class="confirm-row" id="trailer-confirm-row" hidden><input type="checkbox" id="trailer-confirm" /><span data-i18n="write.trailer_confirm"></span></label><div class="danger-confirm" id="restore-uid-confirm-row" hidden><label class="field-label" for="restore-uid-confirm" data-i18n="write.confirm_uid"></label><input id="restore-uid-confirm" autocomplete="off" placeholder="e.g. 12 34 56 78" /></div><footer><button class="ghost-button" value="cancel" data-i18n="common.cancel"></button><button class="danger-button" id="execute-write-button" type="button" data-i18n="write.execute"></button></footer>
@@ -149,7 +165,7 @@ const deviceSelect = el<HTMLSelectElement>("#device-select"), connectionButton =
 const deviceDetail = el<HTMLDivElement>("#device-detail"), connectionStatus = el<HTMLDivElement>("#connection-status"), cardFacts = el<HTMLDListElement>("#card-facts"), sectorGrid = el<HTMLDivElement>("#sector-key-grid"), tableWrap = el<HTMLDivElement>("#table-wrap"), workbenchMeta = el<HTMLDivElement>("#workbench-meta"), eventLog = el<HTMLOListElement>("#event-log"), recoverySteps = el<HTMLOListElement>("#recovery-steps");
 const cardPresence = el<HTMLSpanElement>("#card-presence"), cardVisual = el<HTMLDivElement>("#card-visual"), keyCounter = el<HTMLSpanElement>("#key-counter"), dirtyBadge = el<HTMLSpanElement>("#dirty-badge"), taskState = el<HTMLSpanElement>("#task-state"), progressBar = el<HTMLSpanElement>("#progress-bar");
 const loadButton = el<HTMLButtonElement>("#load-button"), saveButton = el<HTMLButtonElement>("#save-button"), undoButton = el<HTMLButtonElement>("#undo-button"), clearButton = el<HTMLButtonElement>("#clear-button"), recoverButton = el<HTMLButtonElement>("#recover-button"), readButton = el<HTMLButtonElement>("#read-button"), writeChangesButton = el<HTMLButtonElement>("#write-changes-button"), restoreButton = el<HTMLButtonElement>("#restore-button"), uidWriteButton = el<HTMLButtonElement>("#uid-write-button"), cancelButton = el<HTMLButtonElement>("#cancel-button"), executeWriteButton = el<HTMLButtonElement>("#execute-write-button"), rawLogButton = el<HTMLButtonElement>("#raw-log-button");
-const operationHint = el<HTMLElement>("#operation-hint"), themeButton = el<HTMLButtonElement>("#theme-button"), editorModal = el<HTMLDialogElement>("#editor-modal"), editorTitle = el<HTMLHeadingElement>("#editor-title"), editorWarning = el<HTMLDivElement>("#editor-warning"), hexEditor = el<HTMLTextAreaElement>("#hex-editor"), asciiEditor = el<HTMLInputElement>("#ascii-editor"), accessPanel = el<HTMLDivElement>("#access-panel"), keysModal = el<HTMLDialogElement>("#keys-modal"), keyInput = el<HTMLInputElement>("#key-input"), importReport = el<HTMLDivElement>("#import-report"), catalogList = el<HTMLDivElement>("#catalog-list"), preflightModal = el<HTMLDialogElement>("#preflight-modal"), preflightContent = el<HTMLDivElement>("#preflight-content"), trailerConfirmRow = el<HTMLElement>("#trailer-confirm-row"), trailerConfirm = el<HTMLInputElement>("#trailer-confirm"), restoreUIDConfirmRow = el<HTMLElement>("#restore-uid-confirm-row"), restoreUIDConfirm = el<HTMLInputElement>("#restore-uid-confirm"), restoreOptionsModal = el<HTMLDialogElement>("#restore-options-modal"), restoreWriteUID = el<HTMLInputElement>("#restore-write-uid"), restoreUIDField = el<HTMLElement>("#restore-uid-field"), restoreUIDInput = el<HTMLInputElement>("#restore-uid-input"), uidWriteModal = el<HTMLDialogElement>("#uid-write-modal"), uidWriteInput = el<HTMLInputElement>("#uid-write-input"), uidWritePreview = el<HTMLElement>("#uid-write-preview"), uidWriteConfirmRow = el<HTMLElement>("#uid-write-confirm-row"), uidWriteConfirm = el<HTMLInputElement>("#uid-write-confirm"), uidPreflightButton = el<HTMLButtonElement>("#uid-preflight-button"), uidExecuteButton = el<HTMLButtonElement>("#uid-execute-button"), recoveryConfirmModal = el<HTMLDialogElement>("#recovery-confirm-modal"), confirmRecoveryButton = el<HTMLButtonElement>("#confirm-recovery-button"), recoveryResultModal = el<HTMLDialogElement>("#recovery-result-modal"), recoveryResultTitle = el<HTMLHeadingElement>("#recovery-result-title"), recoveryResultContent = el<HTMLDivElement>("#recovery-result-content"), staticNestedModal = el<HTMLDialogElement>("#staticnested-modal"), staticNestedNonces = el<HTMLTextAreaElement>("#staticnested-nonces"), staticNestedSector = el<HTMLInputElement>("#staticnested-sector"), staticNestedKeyType = el<HTMLSelectElement>("#staticnested-keytype"), staticNestedReport = el<HTMLDivElement>("#staticnested-report"), rawLogModal = el<HTMLDialogElement>("#raw-log-modal"), rawLogContent = el<HTMLPreElement>("#raw-log-content");
+const operationHint = el<HTMLElement>("#operation-hint"), themeButton = el<HTMLButtonElement>("#theme-button"), editorModal = el<HTMLDialogElement>("#editor-modal"), editorTitle = el<HTMLHeadingElement>("#editor-title"), editorWarning = el<HTMLDivElement>("#editor-warning"), hexEditor = el<HTMLTextAreaElement>("#hex-editor"), asciiEditor = el<HTMLInputElement>("#ascii-editor"), accessPanel = el<HTMLDivElement>("#access-panel"), keysModal = el<HTMLDialogElement>("#keys-modal"), keyInput = el<HTMLInputElement>("#key-input"), importReport = el<HTMLDivElement>("#import-report"), catalogList = el<HTMLDivElement>("#catalog-list"), preflightModal = el<HTMLDialogElement>("#preflight-modal"), preflightContent = el<HTMLDivElement>("#preflight-content"), trailerConfirmRow = el<HTMLElement>("#trailer-confirm-row"), trailerConfirm = el<HTMLInputElement>("#trailer-confirm"), restoreUIDConfirmRow = el<HTMLElement>("#restore-uid-confirm-row"), restoreUIDConfirm = el<HTMLInputElement>("#restore-uid-confirm"), restoreOptionsModal = el<HTMLDialogElement>("#restore-options-modal"), restoreWriteUID = el<HTMLInputElement>("#restore-write-uid"), restoreUIDField = el<HTMLElement>("#restore-uid-field"), restoreUIDInput = el<HTMLInputElement>("#restore-uid-input"), uidWriteModal = el<HTMLDialogElement>("#uid-write-modal"), uidWriteInput = el<HTMLInputElement>("#uid-write-input"), uidWritePreview = el<HTMLElement>("#uid-write-preview"), uidWriteConfirmRow = el<HTMLElement>("#uid-write-confirm-row"), uidWriteConfirm = el<HTMLInputElement>("#uid-write-confirm"), uidPreflightButton = el<HTMLButtonElement>("#uid-preflight-button"), uidExecuteButton = el<HTMLButtonElement>("#uid-execute-button"), recoveryConfirmModal = el<HTMLDialogElement>("#recovery-confirm-modal"), confirmRecoveryButton = el<HTMLButtonElement>("#confirm-recovery-button"), recoveryResultModal = el<HTMLDialogElement>("#recovery-result-modal"), recoveryResultTitle = el<HTMLHeadingElement>("#recovery-result-title"), recoveryResultContent = el<HTMLDivElement>("#recovery-result-content"), staticNestedModal = el<HTMLDialogElement>("#staticnested-modal"), staticNestedNonces = el<HTMLTextAreaElement>("#staticnested-nonces"), staticNestedSector = el<HTMLInputElement>("#staticnested-sector"), staticNestedKeyType = el<HTMLSelectElement>("#staticnested-keytype"), staticNestedReport = el<HTMLDivElement>("#staticnested-report"), mfkey32Modal = el<HTMLDialogElement>("#mfkey32-modal"), mfkey32Trace = el<HTMLTextAreaElement>("#mfkey32-trace"), mfkey32Sector = el<HTMLInputElement>("#mfkey32-sector"), mfkey32KeyType = el<HTMLSelectElement>("#mfkey32-keytype"), mfkey32Report = el<HTMLDivElement>("#mfkey32-report"), rawLogModal = el<HTMLDialogElement>("#raw-log-modal"), rawLogContent = el<HTMLPreElement>("#raw-log-content");
 const cloudKeysPath = el<HTMLInputElement>("#cloud-keys-path"), cloudKeysLimit = el<HTMLInputElement>("#cloud-keys-limit"), cloudKeysStatus = el<HTMLElement>("#cloud-keys-status");
 const diagnosticsModal = el<HTMLDialogElement>("#diagnostics-modal"), diagnosticsContent = el<HTMLDivElement>("#diagnostics-content"), diagnosticsButton = el<HTMLButtonElement>("#diagnostics-button"), diagnosticsRefresh = el<HTMLButtonElement>("#diagnostics-refresh"), terminalButton = el<HTMLButtonElement>("#terminal-button"), aboutModal = el<HTMLDialogElement>("#about-modal"), aboutButton = el<HTMLButtonElement>("#about-button"), aboutVersion = el<HTMLElement>("#about-version"), websiteButton = el<HTMLButtonElement>("#website-button"), githubButton = el<HTMLButtonElement>("#github-button"), telemetryToggle = el<HTMLInputElement>("#telemetry-toggle"), updateButton = el<HTMLButtonElement>("#update-button"), updateResult = el<HTMLElement>("#update-result"), updateNotes = el<HTMLElement>("#update-notes"), updateAutoDownload = el<HTMLInputElement>("#update-auto-download"), updateDownloadButton = el<HTMLButtonElement>("#update-download-button"), updateApplyButton = el<HTMLButtonElement>("#update-apply-button"), updateChip = el<HTMLButtonElement>("#update-chip"), telemetryConsentModal = el<HTMLDialogElement>("#telemetry-consent-modal"), telemetryConsent = el<HTMLInputElement>("#telemetry-consent"), telemetryConsentConfirm = el<HTMLButtonElement>("#telemetry-consent-confirm");
 const languageButton = el<HTMLButtonElement>("#language-button");
@@ -267,6 +283,54 @@ connectionButton.addEventListener("click", async () => { connectionButton.disabl
 themeButton.addEventListener("click", () => { const sequence: ThemePreference[] = ["system", "light", "dark"]; applyTheme(sequence[(sequence.indexOf(themePreference) + 1) % sequence.length]); });
 languageButton.addEventListener("click", () => { setLanguage(language() === "en" ? "zh-CN" : "en"); refreshLanguage(); });
 diagnosticsButton.addEventListener("click", () => { diagnosticsModal.showModal(); void loadDiagnostics(); });
+function showMfkey32Report(message: string, tone: "info" | "error" = "info"): void {
+  mfkey32Report.textContent = message;
+  mfkey32Report.dataset.tone = tone;
+  mfkey32Report.hidden = false;
+}
+
+el<HTMLButtonElement>("#mfkey32-button").addEventListener("click", async (event) => {
+  event.preventDefault();
+  mfkey32Report.hidden = true;
+  try {
+    const status = await GetMfkey32Status();
+    if (!status.available) {
+      showMfkey32Report(`mfkey32 求解器不可用：${status.detail || "未找到 mfkey32"}`, "error");
+    }
+  } catch (error) {
+    showMfkey32Report(`无法检查求解器：${String(error)}`, "error");
+  }
+  mfkey32Modal.showModal();
+});
+
+el<HTMLButtonElement>("#mfkey32-run-button").addEventListener("click", async (event) => {
+  event.preventDefault();
+  const trace = mfkey32Trace.value.trim();
+  if (!trace) {
+    showMfkey32Report(t("mfkey32.need_input"), "error");
+    return;
+  }
+  const button = el<HTMLButtonElement>("#mfkey32-run-button");
+  button.disabled = true;
+  showMfkey32Report(t("mfkey32.solving"));
+  try {
+    const result = await RecoverMfkey32({
+      trace,
+      sector: Number(mfkey32Sector.value || "0"),
+      keyType: mfkey32KeyType.value,
+      skipVerify: false,
+    });
+    renderCatalog(result.keys as KeyEntry[]);
+    showMfkey32Report(t("mfkey32.result", { key: result.key, detail: result.detail }), result.matched ? "info" : "error");
+    appendLog(`mfkey32（${result.variant}）：${result.key} · ${result.detail}`);
+  } catch (error) {
+    showMfkey32Report(t("mfkey32.failed", { error: String(error) }), "error");
+    appendLog(`mfkey32 失败：${String(error)}`, undefined, "error");
+  } finally {
+    button.disabled = false;
+  }
+});
+
 diagnosticsRefresh.addEventListener("click", () => void loadDiagnostics());
 terminalButton.addEventListener("click", async () => { terminalButton.disabled = true; try { await OpenCommandTerminal(); appendLog(t("diagnostics.terminal_opened")); } catch (error) { appendLog(t("diagnostics.terminal_failed", { error: String(error) }), undefined, "error"); } finally { terminalButton.disabled = false; } });
 aboutButton.addEventListener("click", async () => { const settings = await GetTelemetrySettings() as TelemetrySettings; telemetryToggle.checked = settings.enabled; renderUpdate(await GetUpdateStatus() as UpdateResult); aboutModal.showModal(); });
