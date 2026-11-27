@@ -32,6 +32,11 @@ jobs:
         run: npm ci
       - name: Install Wails CLI
         run: go install github.com/wailsapp/wails/v2/cmd/wails@v2.15.0
+      - name: Verify static-nested solvers
+        if: runner.os != 'Windows'
+        shell: bash
+        run: make -C tools/staticnested verify
+
       - name: Test Go packages
         run: go test ./...
       - name: Vet Go packages

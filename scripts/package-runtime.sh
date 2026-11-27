@@ -135,4 +135,15 @@ case "$PLATFORM" in
   *) echo "runtime packaging is not implemented for $PLATFORM" >&2; exit 1 ;;
 esac
 
+# Static-nested solvers are portable C and belong to every platform's runtime.
+# They are optional for older runtime trees, so a missing binary is not fatal.
+for tool in staticnested_2nt staticnested_1nt staticnested_0nt; do
+  if [[ -x "$SOURCE/$tool$EXE_SUFFIX" ]]; then
+    install -m 0755 "$SOURCE/$tool$EXE_SUFFIX" "$DESTINATION/$tool$EXE_SUFFIX"
+  fi
+done
+if [[ -f "$SOURCE/staticnested-source.lock" ]]; then
+  install -m 0644 "$SOURCE/staticnested-source.lock" "$DESTINATION/staticnested-source.lock"
+fi
+
 echo "packaged unsigned $PLATFORM runtime at $DESTINATION"

@@ -1,0 +1,8 @@
+# Sourced by tools/staticnested/Makefile and scripts/toolchain/staticnested.sh.
+# Upstream: RfidResearchGroup/proxmark3, commit 74bcc8d6ac3c81c5bfcf69b86f344d5b934dfc9c
+PROXMARK3_COMMIT="74bcc8d6ac3c81c5bfcf69b86f344d5b934dfc9c"
+PROXMARK3_LICENSE="GPL-3.0-or-later"
+CRAFTO1_C_SHA256="e120a5a671f6d0d242815914d8ece00a6bce0d07ec08b24cc2ff79e6a672e4fa"
+CRYPTO1_C_SHA256="62cca50eccc940bde40950db1feec9ee935ca1505295592a2c27b8d2d09f544b"
+BUCKETSORT_C_SHA256="8cb90d0d033d53427510fac7c905a2aef0cfa5007e71453a03f53c3f6db8255f"
+STATICNESTED_2NT_C_SHA256="1098df2017e6e484be62b1c8d510c254e06ec167c81000aee213d1d7a14e801c"

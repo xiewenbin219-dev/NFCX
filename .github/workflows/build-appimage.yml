@@ -119,11 +119,26 @@ jobs:
             test -x "runtime/linux-amd64/$engine" || { echo "missing runtime engine: $engine" >&2; exit 1; }
           done
 
+      - name: Build static-nested solvers
+        run: make staticnested-build staticnested-verify
+
       - name: Test native build and packages
         run: make libnfc-binding-test
 
       - name: Build and stage application
         run: make build VERSION="${{ steps.meta.outputs.version }}" COMMIT="${{ steps.meta.outputs.commit }}" BUILD_DATE="${{ steps.meta.outputs.build_date }}" DIRTY=false
+
+      - name: Assert the static-nested solvers ship and work
+        shell: bash
+        run: |
+          set -euo pipefail
+          runtime=build/bin/NFCX-linux-amd64/runtime/linux-amd64
+          for tool in staticnested_2nt staticnested_1nt staticnested_0nt; do
+            test -x "$runtime/$tool" || { echo "staged app is missing $tool" >&2; exit 1; }
+          done
+          out="$("$runtime/staticnested_2nt" 461dce03 7eef3586 ffb02eda 322bc14d ffc875ca 2>&1)"
+          printf '%s\n' "$out" | grep -qi 'ffffffffff01' \
+            || { echo 'staticnested_2nt failed its known vector' >&2; echo "$out"; exit 1; }
 
       - name: Verify the staged app bundles the runtime
         shell: bash

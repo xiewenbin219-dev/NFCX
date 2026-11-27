@@ -68,3 +68,6 @@ go.work.sum
 /runtime/*/nfc-mfsetuid.exe
 /runtime/*/nfc-mfsetuid.sha256
 /runtime/*/patches/
+
+# Static-nested solver build output
+/tools/staticnested/out/

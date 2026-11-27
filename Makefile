@@ -1,4 +1,4 @@
-.PHONY: fmt test vet frontend-build check dev build release-manifest external-engine-fixture toolchain-check libnfc-build libnfc-verify libnfc-smoke libnfc-repeatability-check libnfc-hardware-smoke libnfc-binding-test libnfc-binding-hardware-smoke libnfc-classic-hardware-test libnfc-dump-hardware-test libnfc-dump-restore-hardware-test mfoc-check mfoc-build mfoc-verify mfcuk-check mfcuk-build mfcuk-verify hardnested-check hardnested-build hardnested-verify
+.PHONY: fmt test vet frontend-build check dev build staticnested-build staticnested-verify release-manifest external-engine-fixture toolchain-check libnfc-build libnfc-verify libnfc-smoke libnfc-repeatability-check libnfc-hardware-smoke libnfc-binding-test libnfc-binding-hardware-smoke libnfc-classic-hardware-test libnfc-dump-hardware-test libnfc-dump-restore-hardware-test mfoc-check mfoc-build mfoc-verify mfcuk-check mfcuk-build mfcuk-verify hardnested-check hardnested-build hardnested-verify
 
 LIBNFC_PLATFORM ?= $(shell go env GOOS)-$(shell go env GOARCH)
 LIBNFC_SDK_DIR ?= $(CURDIR)/build/toolchain/$(LIBNFC_PLATFORM)/sdk
@@ -40,6 +40,12 @@ build:
 	@test -x "$(LIBNFC_RUNTIME_DIR)/nfc-mfsetuid$(if $(filter windows-%,$(LIBNFC_PLATFORM)),.exe,)" || (echo "nfc-mfsetuid runtime is missing; run make libnfc-build first" >&2; exit 2)
 	env PATH="$(LIBNFC_RUNTIME_DIR):$$PATH" PKG_CONFIG_PATH="$(LIBNFC_SDK_DIR)/lib/pkgconfig" DYLD_LIBRARY_PATH="$(LIBNFC_RUNTIME_DIR)" LD_LIBRARY_PATH="$(LIBNFC_RUNTIME_DIR)" CGO_ENABLED=1 wails build -trimpath -tags "$(NFCX_NATIVE_TAGS)" -ldflags "$(RELEASE_LDFLAGS)"
 	./scripts/package-runtime.sh
+
+staticnested-build:
+	$(MAKE) -C tools/staticnested DEST="$(LIBNFC_RUNTIME_DIR)" EXE_SUFFIX="$(if $(filter windows-%,$(LIBNFC_PLATFORM)),.exe,)" install
+
+staticnested-verify:
+	$(MAKE) -C tools/staticnested verify
 
 release-manifest:
 	./scripts/release/generate-manifest.sh "$(VERSION)" "$(COMMIT)"
