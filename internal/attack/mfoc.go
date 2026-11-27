@@ -133,6 +133,14 @@ func (e *MFoCEngine) Run(ctx context.Context, request AttackRequest, emit func(A
 	if parsed := parseMFoCVersion(process.Stdout, process.Stderr); parsed != "" {
 		result.Version = parsed
 	}
+	if detail := detectStaticNonce(process.Stdout, process.Stderr); detail != "" {
+		return result, &Error{
+			Code: CodeValidation, Engine: e.Name(), ExitCode: process.ExitCode, Version: result.Version,
+			Detail: "detected a nonce behaviour nested recovery cannot handle (" + detail + "); " +
+				"static / static-encrypted nonce cards are not supported by this engine",
+			Cause: ErrStaticNonce,
+		}
+	}
 	if runErr != nil {
 		return result, enrichEngineError(runErr, result)
 	}

@@ -121,14 +121,17 @@ func TestParseMFCUKVersionAcceptsMachineAndPlatformHeaders(t *testing.T) {
 }
 
 func TestMFCUKRejectsUnsupportedCardAndDevice(t *testing.T) {
-	engine := NewMFCUKEngine(runtimebundle.NewLocator(fixtureRuntimeRoot), MFCUKInvocation{Card: nfc.CardInfo{SAK: 0x18}})
+	// An unknown SAK has no Classic layout to bootstrap from.
+	engine := NewMFCUKEngine(runtimebundle.NewLocator(fixtureRuntimeRoot), MFCUKInvocation{Card: nfc.CardInfo{SAK: 0x00}})
 	_, err := engine.Run(context.Background(), AttackRequest{Device: nfc.DeviceInfo{ConnString: "pn532_uart:/dev/test"}, WorkingDir: t.TempDir()}, nil)
 	if !errors.Is(err, ErrValidation) {
-		t.Fatalf("4K error=%v", err)
+		t.Fatalf("unknown card type error=%v", err)
 	}
-	engine = NewMFCUKEngine(runtimebundle.NewLocator(fixtureRuntimeRoot), MFCUKInvocation{Card: nfc.CardInfo{SAK: 0x08}})
-	_, err = engine.Run(context.Background(), AttackRequest{Device: nfc.DeviceInfo{ConnString: "acr122_pcsc:test"}, WorkingDir: t.TempDir()}, nil)
-	if !errors.Is(err, ErrValidation) {
-		t.Fatalf("device error=%v", err)
+	// 4K is accepted now: mfcuk recovers sector 0 and mfoc continues from there.
+	for _, sak := range []byte{0x08, 0x18, 0x09} {
+		engine = NewMFCUKEngine(runtimebundle.NewLocator(fixtureRuntimeRoot), MFCUKInvocation{Card: nfc.CardInfo{SAK: sak}})
+		if _, err := engine.Run(context.Background(), AttackRequest{Device: nfc.DeviceInfo{ConnString: "acr122_pcsc:test"}, WorkingDir: t.TempDir()}, nil); !errors.Is(err, ErrValidation) {
+			t.Fatalf("SAK 0x%02X device gate error=%v", sak, err)
+		}
 	}
 }

@@ -41,6 +41,7 @@ go.work.sum
 
 # Wails and frontend build outputs
 /build/bin/
+/build/engine/
 /build/toolchain/
 /dist/
 /.cache/toolchain/

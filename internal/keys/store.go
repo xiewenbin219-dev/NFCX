@@ -157,12 +157,29 @@ func ParseKey(value string) (nfc.Key, error) {
 //go:embed data/common.dic
 var builtinDictionary string
 
+//go:embed data/extended.dic
+var extendedDictionary string
+
+// Builtin returns every key NFCX ships with: the conservative transport list
+// plus the extended vendor/community dictionary, deduplicated in that order so
+// the well-known defaults stay first in scan order.
 func Builtin() []nfc.Key {
-	report, err := ParseDictionary(strings.NewReader(builtinDictionary))
-	if err != nil {
-		panic(err)
+	seen := make(map[nfc.Key]struct{}, 1024)
+	keys := make([]nfc.Key, 0, 1024)
+	for _, source := range []string{builtinDictionary, extendedDictionary} {
+		report, err := ParseDictionary(strings.NewReader(source))
+		if err != nil {
+			panic(err)
+		}
+		for _, key := range report.Keys {
+			if _, exists := seen[key]; exists {
+				continue
+			}
+			seen[key] = struct{}{}
+			keys = append(keys, key)
+		}
 	}
-	return append([]nfc.Key(nil), report.Keys...)
+	return keys
 }
 
 type Store struct {

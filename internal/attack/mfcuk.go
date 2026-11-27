@@ -95,8 +95,8 @@ func (e *MFCUKEngine) Run(ctx context.Context, request AttackRequest, emit func(
 	if request.WorkingDir == "" || !filepath.IsAbs(request.WorkingDir) {
 		return result, &Error{Code: CodeTemporary, Engine: e.Name(), ExitCode: -1, Version: MFCUKVersion, Detail: "mfcuk working directory must be an absolute task temporary directory"}
 	}
-	if nfc.InferCardType(e.invocation.Card) != nfc.CardTypeMIFAREClassic1K {
-		return result, &Error{Code: CodeValidation, Engine: e.Name(), ExitCode: -1, Version: MFCUKVersion, Detail: "mfcuk pipeline supports only MIFARE Classic 1K"}
+	if !nfc.SupportsDarkside(e.invocation.Card) {
+		return result, &Error{Code: CodeValidation, Engine: e.Name(), ExitCode: -1, Version: MFCUKVersion, Detail: "mfcuk pipeline supports only MIFARE Classic 1K/4K/Mini layouts"}
 	}
 	if !device.CapabilitiesFor(request.Device).Darkside {
 		return result, &Error{Code: CodeValidation, Engine: e.Name(), ExitCode: -1, Version: MFCUKVersion, Detail: "released reader is not enabled for Darkside attacks"}

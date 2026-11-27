@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -41,11 +42,37 @@ type Capabilities struct {
 	Hardnested bool
 }
 
+// attackDrivers are the libnfc driver prefixes that expose the raw framing and
+// parity control the Nested, Darkside and Hardnested operations need. The
+// PN532 family is the validated path; pn53x_usb (ACR122U class) is accepted
+// because mfoc/mfcuk drive it through the same libnfc primitives.
+var attackDrivers = []string{
+	"pn532_uart:",
+	"pn532_i2c:",
+	"pn532_spi:",
+	"pn53x_usb:",
+}
+
 // CapabilitiesFor returns the explicitly supported capabilities for a reader
-// profile. Unknown profiles keep the zero-value (all capabilities disabled).
+// profile. Unknown profiles keep the zero-value (all capabilities disabled)
+// unless NFCX_ATTACK_ANY_READER=1 forces the attack path on for an unlisted
+// driver.
 func CapabilitiesFor(info nfc.DeviceInfo) Capabilities {
-	pn532UART := strings.HasPrefix(strings.ToLower(info.ConnString), "pn532_uart:")
-	return Capabilities{Nested: pn532UART, Darkside: pn532UART, Hardnested: pn532UART}
+	if envTruthy("NFCX_ATTACK_ANY_READER") {
+		return Capabilities{Nested: true, Darkside: true, Hardnested: true}
+	}
+	conn := strings.ToLower(info.ConnString)
+	for _, prefix := range attackDrivers {
+		if strings.HasPrefix(conn, prefix) {
+			return Capabilities{Nested: true, Darkside: true, Hardnested: true}
+		}
+	}
+	return Capabilities{}
+}
+
+func envTruthy(name string) bool {
+	value := strings.TrimSpace(strings.ToLower(os.Getenv(name)))
+	return value == "1" || value == "true" || value == "yes" || value == "on"
 }
 
 // Snapshot is an immutable copy of the manager state.

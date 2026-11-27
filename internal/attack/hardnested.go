@@ -114,6 +114,16 @@ func (e *HardnestedEngine) Run(ctx context.Context, request AttackRequest, emit 
 	if parsed := parseHardnestedVersion(process.Stdout, process.Stderr); parsed != "" {
 		result.Version = parsed
 	}
+	if detail := detectStaticNonce(process.Stdout, process.Stderr); detail != "" {
+		// Fail fast: this card cannot be finished by any mfoc/mfcuk generation,
+		// so do not spend the configured multi-hour timeout on it.
+		return result, &Error{
+			Code: CodeValidation, Engine: e.Name(), ExitCode: process.ExitCode, Version: result.Version,
+			Detail: "detected a nonce behaviour hardnested cannot handle (" + detail + "); " +
+				"static / static-encrypted nonce cards require the Proxmark3 staticnested or unfamous workflow",
+			Cause: ErrStaticNonce,
+		}
+	}
 	if runErr != nil {
 		return result, enrichEngineError(runErr, result)
 	}

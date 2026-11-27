@@ -19,11 +19,22 @@ func TestNestedCapabilityIsExplicitlyLimitedToPN532UART(t *testing.T) {
 	if !capabilities.Nested || !capabilities.Darkside || !capabilities.Hardnested {
 		t.Fatal("pn532_uart should be enabled for the validated Nested, Darkside, and Hardnested profile")
 	}
-	for _, conn := range []string{"acr122_pcsc:test", "pn53x_usb:001:002", "unknown:test", ""} {
+	for _, conn := range []string{"pn532_i2c:/dev/i2c-1", "pn532_spi:0", "pn53x_usb:001:002"} {
+		capabilities := device.CapabilitiesFor(nfc.DeviceInfo{ConnString: conn})
+		if !capabilities.Nested || !capabilities.Darkside || !capabilities.Hardnested {
+			t.Fatalf("PN532-family driver %q should expose the attack path", conn)
+		}
+	}
+	for _, conn := range []string{"acr122_pcsc:test", "acr122_usb:001:002", "unknown:test", ""} {
 		capabilities := device.CapabilitiesFor(nfc.DeviceInfo{ConnString: conn})
 		if capabilities.Nested || capabilities.Darkside || capabilities.Hardnested {
 			t.Fatalf("unexpected attack capability for %q", conn)
 		}
+	}
+	t.Setenv("NFCX_ATTACK_ANY_READER", "1")
+	capabilities = device.CapabilitiesFor(nfc.DeviceInfo{ConnString: "unknown:test"})
+	if !capabilities.Nested || !capabilities.Darkside || !capabilities.Hardnested {
+		t.Fatal("NFCX_ATTACK_ANY_READER=1 should force the attack path on")
 	}
 }
 

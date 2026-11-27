@@ -187,7 +187,7 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 
 	var nestedErr error
 	if result.CoveredSectors == 0 {
-		if s.mfcuk == nil || nfc.InferCardType(request.Card) != nfc.CardTypeMIFAREClassic1K || !device.CapabilitiesFor(request.Device).Darkside {
+		if s.mfcuk == nil || !nfc.SupportsDarkside(request.Card) || !device.CapabilitiesFor(request.Device).Darkside {
 			reason := errors.New("没有可用种子密钥，且当前卡片或读卡器不能运行 Darkside")
 			return failAndEmitKeyRecovery(result, emitter, 2, KeyRecoveryDarkside, reason)
 		}

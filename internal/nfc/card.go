@@ -28,6 +28,18 @@ func InferCardType(card CardInfo) CardType {
 	}
 }
 
+// SupportsDarkside reports whether the card advertises a MIFARE Classic layout
+// whose sector 0 can bootstrap a Darkside key recovery. Mini, 1K and 4K all use
+// the same manufacturer block and trailer structure for sector 0.
+func SupportsDarkside(card CardInfo) bool {
+	switch InferCardType(card) {
+	case CardTypeMIFAREMini, CardTypeMIFAREClassic1K, CardTypeMIFAREClassic4K:
+		return true
+	default:
+		return false
+	}
+}
+
 // SameCard reports whether two selections identify the same ISO14443A card.
 // ATQA and SAK are included so a UID collision cannot silently change the
 // operation's assumed card type or capacity.
