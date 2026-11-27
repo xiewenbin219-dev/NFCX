@@ -137,6 +137,33 @@ func (c *CloudKeys) add(key nfc.Key) {
 	c.keys = append(c.keys, key)
 }
 
+// LoadCloudDictionaries merges several dictionaries (PCR532 lets users pick more
+// than one cloud key list) into a single ordered set, first file first.
+func LoadCloudDictionaries(paths []string) (*CloudKeys, error) {
+	merged := &CloudKeys{index: make(map[nfc.Key]struct{}, 1<<20)}
+	names := make([]string, 0, len(paths))
+	for _, path := range paths {
+		path = strings.TrimSpace(path)
+		if path == "" {
+			continue
+		}
+		cloud, err := LoadCloudDictionary(path)
+		if err != nil {
+			return nil, err
+		}
+		for _, key := range cloud.keys {
+			merged.add(key)
+		}
+		names = append(names, path)
+	}
+	if len(merged.keys) == 0 {
+		return nil, errors.New("no cloud dictionary entries were loaded")
+	}
+	merged.path = strings.Join(names, ", ")
+	merged.loaded = true
+	return merged, nil
+}
+
 // Len reports the number of unique keys.
 func (c *CloudKeys) Len() int {
 	if c == nil {

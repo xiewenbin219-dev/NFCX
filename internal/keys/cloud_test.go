@@ -85,3 +85,25 @@ func TestLoadRealCloudDictionary(t *testing.T) {
 	}
 	t.Logf("%s", cloud.Summary())
 }
+
+func TestLoadCloudDictionariesMergesAndDeduplicates(t *testing.T) {
+	dir := t.TempDir()
+	first := dir + "/a.bin"
+	second := dir + "/b.txt"
+	if err := os.WriteFile(first, []byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0x0f, 0x1e, 0x2d, 0x3c, 0x4b, 0x5a}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(second, []byte("FFFFFFFFFFFF\n0F1E2D3C4B5B\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	merged, err := keys.LoadCloudDictionaries([]string{first, second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if merged.Len() != 3 {
+		t.Fatalf("merged keys = %d, want 3", merged.Len())
+	}
+	if got := merged.Top(1)[0]; got != [6]byte{0xff, 0xff, 0xff, 0xff, 0xff, 0xff} {
+		t.Fatalf("first key = %X, want the first file's first entry", got)
+	}
+}

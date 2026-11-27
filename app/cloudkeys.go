@@ -79,8 +79,28 @@ func (c *cloudDictionary) resolvePath() string {
 	return ""
 }
 
+// splitPaths accepts a comma- or newline-separated list so several dictionaries
+// can be merged, mirroring the PCR532 cloud-list picker.
+func splitPaths(value string) []string {
+	fields := strings.FieldsFunc(value, func(r rune) bool { return r == ',' || r == ';' || r == '\n' })
+	paths := make([]string, 0, len(fields))
+	for _, field := range fields {
+		if trimmed := strings.TrimSpace(field); trimmed != "" {
+			paths = append(paths, trimmed)
+		}
+	}
+	return paths
+}
+
+func loadMerged(paths []string) (*keys.CloudKeys, error) {
+	if len(paths) == 1 {
+		return keys.LoadCloudDictionary(paths[0])
+	}
+	return keys.LoadCloudDictionaries(paths)
+}
+
 func (c *cloudDictionary) load(path string) {
-	cloud, err := keys.LoadCloudDictionary(path)
+	cloud, err := loadMerged(splitPaths(path))
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err != nil {
@@ -131,7 +151,7 @@ func (c *cloudDictionary) setPath(path string) (CloudDictionaryDTO, error) {
 		c.mu.Unlock()
 		return c.status(), nil
 	}
-	cloud, err := keys.LoadCloudDictionary(path)
+	cloud, err := loadMerged(splitPaths(path))
 	if err != nil {
 		return c.status(), err
 	}
