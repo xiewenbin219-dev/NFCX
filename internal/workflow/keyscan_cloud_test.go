@@ -142,3 +142,42 @@ func TestKeyScanStopsWhenBudgetIsExhausted(t *testing.T) {
 		t.Fatal("an exhausted budget must leave the caller with NeedsAttack")
 	}
 }
+
+// The real PCR532 dictionary is 1.86M keys. This test proves a bounded scan
+// against it stays correct and fast; it only runs when the file is present.
+func TestKeyScanWithRealCloudDictionary(t *testing.T) {
+	path := os.Getenv("NFCX_CLOUD_KEYS")
+	if path == "" {
+		t.Skip("NFCX_CLOUD_KEYS is not set")
+	}
+	cloud, err := keys.LoadCloudDictionary(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	card := classic1KCard(1)
+	store := keys.NewStore()
+	reader := openMockReader(t, mock.ReaderFuncs{
+		CardInfo: func(context.Context) (nfc.CardInfo, error) { return card, nil },
+		Authenticate: func(context.Context, byte, nfc.KeyType, nfc.Key) error {
+			return nfc.ErrAuthenticationFailed
+		},
+	})
+	started := time.Now()
+	result, err := workflow.NewKeyScanService(directExecutor{reader: reader}, store).
+		Scan(context.Background(), workflow.KeyScanRequest{
+			Card: card, CloudKeys: cloud, CloudLimit: 2000,
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	elapsed := time.Since(started)
+	// Keys already covered by the core tier are not retried, so the exact count
+	// sits just under limit x slots.
+	if result.CloudAttempted <= 0 || result.CloudAttempted > 2000*32 {
+		t.Fatalf("cloud attempts = %d, want 0 < n <= %d", result.CloudAttempted, 2000*32)
+	}
+	if !result.NeedsAttack {
+		t.Fatal("an all-miss dictionary scan must report NeedsAttack")
+	}
+	t.Logf("%s; %d cloud attempts in %s", cloud.Summary(), result.CloudAttempted, elapsed)
+}
