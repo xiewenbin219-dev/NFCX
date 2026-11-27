@@ -293,7 +293,7 @@ func (s *Service) StartKeyScan(discardDirty bool) (TaskDTO, error) {
 		result, err := s.keyScanner.Scan(ctx, workflow.KeyScanRequest{
 			Card: card, CloudKeys: cloudKeys, CloudLimit: cloudLimit, TimeBudget: scanBudget,
 		}, func(progress workflow.KeyScanProgress) {
-			message := fmt.Sprintf("Sector %d · Key %s · 已尝试 %d · 已找到 %d", progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
+			message := fmt.Sprintf("[%s] Sector %d · Key %s · 已尝试 %d · 已找到 %d", scanPhaseLabel(progress.Phase), progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
 			if progress.Matched {
 				message = fmt.Sprintf("Sector %d Key %s 已验证", progress.Sector, keyTypeName(progress.KeyType))
 			}
@@ -704,4 +704,18 @@ func (s *Service) emitOperation(event TaskEventDetailDTO) {
 		event.Time = time.Now().UTC().Format(time.RFC3339Nano)
 	}
 	s.emitter.Emit(TaskEventName, event)
+}
+
+// scanPhaseLabel renders the dictionary tier for task events.
+func scanPhaseLabel(phase string) string {
+	switch phase {
+	case workflow.KeyScanPhaseCloud:
+		return "云字典"
+	case workflow.KeyScanPhaseExtended:
+		return "扩展字典"
+	case workflow.KeyScanPhaseCore:
+		return "内置字典"
+	default:
+		return "字典"
+	}
 }

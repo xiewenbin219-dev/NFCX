@@ -184,5 +184,15 @@
   "staticnested.sector": "Sector",
   "staticnested.keytype": "Key type",
   "staticnested.run": "Solve and verify",
-  "staticnested.unavailable": "Static solver unavailable"
+  "staticnested.unavailable": "Static solver unavailable",
+  "cloudkeys.label": "Cloud dictionary",
+  "cloudkeys.placeholder": "path to key.bin",
+  "cloudkeys.load": "Load",
+  "cloudkeys.clear": "Unload",
+  "cloudkeys.limit": "Per-scan limit",
+  "cloudkeys.apply": "Apply",
+  "cloudkeys.empty": "not loaded",
+  "cloudkeys.loaded": "{keys} keys loaded, up to {limit} tried per scan",
+  "cloudkeys.failed": "load failed: {error}",
+  "cloudkeys.hint": "Optional large dictionary (PCR532 key.bin format: raw 6-byte records or 12 hex chars per line). Read locally; nothing is uploaded."
 }

@@ -184,5 +184,15 @@
   "staticnested.sector": "扇区",
   "staticnested.keytype": "密钥类型",
   "staticnested.run": "求解并验证",
-  "staticnested.unavailable": "静态求解器不可用"
+  "staticnested.unavailable": "静态求解器不可用",
+  "cloudkeys.label": "云字典",
+  "cloudkeys.placeholder": "key.bin 路径",
+  "cloudkeys.load": "加载",
+  "cloudkeys.clear": "卸载",
+  "cloudkeys.limit": "每轮上限",
+  "cloudkeys.apply": "应用",
+  "cloudkeys.empty": "未加载",
+  "cloudkeys.loaded": "已加载 {keys} 把，每轮最多试 {limit} 把",
+  "cloudkeys.failed": "加载失败：{error}",
+  "cloudkeys.hint": "外挂大字典（形如 PCR532 的 key.bin，裸 6 字节记录或每行 12 位十六进制）。只在本地读取，不上传任何数据。"
 }

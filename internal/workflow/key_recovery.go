@@ -186,7 +186,7 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		emitter(KeyRecoveryEvent{
 			Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning,
 			Progress: recoveryScanProgress(layout, progress.Sector, progress.KeyType),
-			Message:  fmt.Sprintf("第 1/5 步：Sector %d Key %s，已尝试 %d，已找到 %d", progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found),
+			Message:  fmt.Sprintf("第 1/5 步（%s）：Sector %d Key %s，已尝试 %d，已找到 %d", keyScanPhaseName(progress.Phase), progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found),
 			Sector:   progress.Sector, KeyType: progress.KeyType, KeyTypeSet: true,
 			Attempted: progress.Attempted, Found: progress.Found,
 		})
@@ -510,4 +510,18 @@ func keyRecoveryNestedRecoveryError(result KeyRecoveryResult) error {
 		return result.MFoC.External.RecoveryError
 	}
 	return result.MFCUK.MFoC.External.RecoveryError
+}
+
+// keyScanPhaseName renders the dictionary tier shown to the user.
+func keyScanPhaseName(phase string) string {
+	switch phase {
+	case KeyScanPhaseCloud:
+		return "云字典"
+	case KeyScanPhaseExtended:
+		return "扩展字典"
+	case KeyScanPhaseCore:
+		return "内置字典"
+	default:
+		return "字典"
+	}
 }

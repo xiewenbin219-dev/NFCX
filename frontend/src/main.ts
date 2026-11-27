@@ -7,6 +7,7 @@ import {
   GetTelemetrySettings, SetTelemetryEnabled, TrackTelemetry, CheckForUpdates, GetUpdateStatus,
   DownloadUpdate, SetAutomaticUpdateDownload, RestartAndApplyUpdate,
   ClearWorkbench, GetEditableBlock, GetKeyCatalog, GetWorkbench, ImportKeyDictionary, LoadDump,
+  GetCloudDictionaryStatus, SetCloudDictionaryPath, SetCloudKeyLimit,
   OpenCommandTerminal, PreflightUIDWrite, PreflightWrite, RefreshDevices, SaveDump,
   RecoverStaticNested, GetStaticNestedStatus,
   StartKeyRecovery, StartReadCard, StartUIDWrite, StartWrite, UndoWorkbench,
@@ -19,6 +20,7 @@ interface Connection { status: ConnectionStatus; label: string; detail: string; 
 interface Card { present: boolean; uid: string; uidLength: number; atqa: string; sak: string; type: string; typeCode: string; inferred: boolean; }
 interface SectorKey { sector: number; keyAStatus: string; keyBStatus: string; keyA?: string; keyB?: string; }
 interface KeyEntry { id: string; value: string; sources: string[]; builtin: boolean; removable: boolean; }
+interface CloudDictionary { path: string; loaded: boolean; keys: number; limit: number; budgetSeconds: number; detail?: string; }
 interface AccessGroup { group: number; code: string; dataWriteKeys: string; trailerWriteKeys: string; keyBReadable: boolean; }
 interface AccessSummary { valid: boolean; error?: string; groups: AccessGroup[]; }
 interface Block { block: number; sector: number; kind: "manufacturer" | "data" | "trailer"; hex: string; ascii: string; knownMask: string; status: string; dirty: boolean; warning?: string; access?: AccessSummary; }
@@ -98,7 +100,18 @@ root.innerHTML = `
   </form></dialog>
   <dialog class="modal" id="keys-modal"><form method="dialog" class="modal-card keys-card">
     <header><h2 data-i18n="keys.title"></h2><button class="close-button" value="cancel">×</button></header>
-    <div class="key-add-row"><input id="key-input" type="text" maxlength="23" autocomplete="off" data-i18n-placeholder="keys.placeholder" /><button class="primary-button" id="add-key-button" value="default" data-i18n="common.add"></button></div><p class="privacy-note" data-i18n="keys.privacy"></p><div class="import-report" id="import-report" role="status" aria-live="polite" hidden></div><div class="catalog-list" id="catalog-list"></div>
+    <div class="key-add-row"><input id="key-input" type="text" maxlength="23" autocomplete="off" data-i18n-placeholder="keys.placeholder" /><button class="primary-button" id="add-key-button" value="default" data-i18n="common.add"></button></div><div class="cloud-key-row">
+      <span class="field-label" data-i18n="cloudkeys.label"></span>
+      <input id="cloud-keys-path" type="text" autocomplete="off" spellcheck="false" data-i18n-placeholder="cloudkeys.placeholder" />
+      <button class="ghost-button" id="cloud-keys-load" type="button" data-i18n="cloudkeys.load"></button>
+      <button class="ghost-button" id="cloud-keys-clear" type="button" data-i18n="cloudkeys.clear"></button>
+      <label class="field-label" for="cloud-keys-limit" data-i18n="cloudkeys.limit"></label>
+      <input id="cloud-keys-limit" type="number" min="1" max="2000000" step="100" value="2000" />
+      <button class="ghost-button" id="cloud-keys-apply" type="button" data-i18n="cloudkeys.apply"></button>
+      <small id="cloud-keys-status" role="status" aria-live="polite"></small>
+      <small class="privacy-note" data-i18n="cloudkeys.hint"></small>
+    </div>
+    <p class="privacy-note" data-i18n="keys.privacy"></p><div class="import-report" id="import-report" role="status" aria-live="polite" hidden></div><div class="catalog-list" id="catalog-list"></div>
     <footer><button class="ghost-button" id="import-keys-button" value="default" data-i18n="keys.import"></button><button class="ghost-button" id="export-keys-button" value="default" data-i18n="keys.export"></button><button class="ghost-button" id="staticnested-button" value="default" data-i18n="staticnested.open"></button><button class="secondary-button" value="cancel" data-i18n="common.done"></button></footer>
   </form></dialog>
   <dialog class="modal compact-modal" id="staticnested-modal"><form method="dialog" class="modal-card">
@@ -137,6 +150,7 @@ const deviceDetail = el<HTMLDivElement>("#device-detail"), connectionStatus = el
 const cardPresence = el<HTMLSpanElement>("#card-presence"), cardVisual = el<HTMLDivElement>("#card-visual"), keyCounter = el<HTMLSpanElement>("#key-counter"), dirtyBadge = el<HTMLSpanElement>("#dirty-badge"), taskState = el<HTMLSpanElement>("#task-state"), progressBar = el<HTMLSpanElement>("#progress-bar");
 const loadButton = el<HTMLButtonElement>("#load-button"), saveButton = el<HTMLButtonElement>("#save-button"), undoButton = el<HTMLButtonElement>("#undo-button"), clearButton = el<HTMLButtonElement>("#clear-button"), recoverButton = el<HTMLButtonElement>("#recover-button"), readButton = el<HTMLButtonElement>("#read-button"), writeChangesButton = el<HTMLButtonElement>("#write-changes-button"), restoreButton = el<HTMLButtonElement>("#restore-button"), uidWriteButton = el<HTMLButtonElement>("#uid-write-button"), cancelButton = el<HTMLButtonElement>("#cancel-button"), executeWriteButton = el<HTMLButtonElement>("#execute-write-button"), rawLogButton = el<HTMLButtonElement>("#raw-log-button");
 const operationHint = el<HTMLElement>("#operation-hint"), themeButton = el<HTMLButtonElement>("#theme-button"), editorModal = el<HTMLDialogElement>("#editor-modal"), editorTitle = el<HTMLHeadingElement>("#editor-title"), editorWarning = el<HTMLDivElement>("#editor-warning"), hexEditor = el<HTMLTextAreaElement>("#hex-editor"), asciiEditor = el<HTMLInputElement>("#ascii-editor"), accessPanel = el<HTMLDivElement>("#access-panel"), keysModal = el<HTMLDialogElement>("#keys-modal"), keyInput = el<HTMLInputElement>("#key-input"), importReport = el<HTMLDivElement>("#import-report"), catalogList = el<HTMLDivElement>("#catalog-list"), preflightModal = el<HTMLDialogElement>("#preflight-modal"), preflightContent = el<HTMLDivElement>("#preflight-content"), trailerConfirmRow = el<HTMLElement>("#trailer-confirm-row"), trailerConfirm = el<HTMLInputElement>("#trailer-confirm"), restoreUIDConfirmRow = el<HTMLElement>("#restore-uid-confirm-row"), restoreUIDConfirm = el<HTMLInputElement>("#restore-uid-confirm"), restoreOptionsModal = el<HTMLDialogElement>("#restore-options-modal"), restoreWriteUID = el<HTMLInputElement>("#restore-write-uid"), restoreUIDField = el<HTMLElement>("#restore-uid-field"), restoreUIDInput = el<HTMLInputElement>("#restore-uid-input"), uidWriteModal = el<HTMLDialogElement>("#uid-write-modal"), uidWriteInput = el<HTMLInputElement>("#uid-write-input"), uidWritePreview = el<HTMLElement>("#uid-write-preview"), uidWriteConfirmRow = el<HTMLElement>("#uid-write-confirm-row"), uidWriteConfirm = el<HTMLInputElement>("#uid-write-confirm"), uidPreflightButton = el<HTMLButtonElement>("#uid-preflight-button"), uidExecuteButton = el<HTMLButtonElement>("#uid-execute-button"), recoveryConfirmModal = el<HTMLDialogElement>("#recovery-confirm-modal"), confirmRecoveryButton = el<HTMLButtonElement>("#confirm-recovery-button"), recoveryResultModal = el<HTMLDialogElement>("#recovery-result-modal"), recoveryResultTitle = el<HTMLHeadingElement>("#recovery-result-title"), recoveryResultContent = el<HTMLDivElement>("#recovery-result-content"), staticNestedModal = el<HTMLDialogElement>("#staticnested-modal"), staticNestedNonces = el<HTMLTextAreaElement>("#staticnested-nonces"), staticNestedSector = el<HTMLInputElement>("#staticnested-sector"), staticNestedKeyType = el<HTMLSelectElement>("#staticnested-keytype"), staticNestedReport = el<HTMLDivElement>("#staticnested-report"), rawLogModal = el<HTMLDialogElement>("#raw-log-modal"), rawLogContent = el<HTMLPreElement>("#raw-log-content");
+const cloudKeysPath = el<HTMLInputElement>("#cloud-keys-path"), cloudKeysLimit = el<HTMLInputElement>("#cloud-keys-limit"), cloudKeysStatus = el<HTMLElement>("#cloud-keys-status");
 const diagnosticsModal = el<HTMLDialogElement>("#diagnostics-modal"), diagnosticsContent = el<HTMLDivElement>("#diagnostics-content"), diagnosticsButton = el<HTMLButtonElement>("#diagnostics-button"), diagnosticsRefresh = el<HTMLButtonElement>("#diagnostics-refresh"), terminalButton = el<HTMLButtonElement>("#terminal-button"), aboutModal = el<HTMLDialogElement>("#about-modal"), aboutButton = el<HTMLButtonElement>("#about-button"), aboutVersion = el<HTMLElement>("#about-version"), websiteButton = el<HTMLButtonElement>("#website-button"), githubButton = el<HTMLButtonElement>("#github-button"), telemetryToggle = el<HTMLInputElement>("#telemetry-toggle"), updateButton = el<HTMLButtonElement>("#update-button"), updateResult = el<HTMLElement>("#update-result"), updateNotes = el<HTMLElement>("#update-notes"), updateAutoDownload = el<HTMLInputElement>("#update-auto-download"), updateDownloadButton = el<HTMLButtonElement>("#update-download-button"), updateApplyButton = el<HTMLButtonElement>("#update-apply-button"), updateChip = el<HTMLButtonElement>("#update-chip"), telemetryConsentModal = el<HTMLDialogElement>("#telemetry-consent-modal"), telemetryConsent = el<HTMLInputElement>("#telemetry-consent"), telemetryConsentConfirm = el<HTMLButtonElement>("#telemetry-consent-confirm");
 const languageButton = el<HTMLButtonElement>("#language-button");
 
@@ -266,7 +280,42 @@ updateDownloadButton.addEventListener("click", async () => { updateDownloadButto
 updateAutoDownload.addEventListener("change", async () => { updateAutoDownload.disabled = true; try { renderUpdate(await SetAutomaticUpdateDownload(updateAutoDownload.checked) as UpdateResult); } catch { renderUpdate(await GetUpdateStatus() as UpdateResult); } finally { updateAutoDownload.disabled = false; } });
 updateApplyButton.addEventListener("click", async () => { updateApplyButton.disabled = true; try { await RestartAndApplyUpdate(); } catch (error) { renderUpdate({ ...updateStatus, detail: String(error) }); } finally { updateApplyButton.disabled = !updateStatus.canApply; } });
 root.addEventListener("click", (event) => { const target = (event.target as HTMLElement).closest<HTMLElement>("[data-telemetry]"); if (target) TrackTelemetry(target.dataset.telemetry || ""); });
-el<HTMLButtonElement>("#key-manager-button").addEventListener("click", async () => { try { renderCatalog((await GetKeyCatalog()) as KeyEntry[]); clearCatalogReport(); keysModal.showModal(); } catch (error) { appendLog(`密钥库载入失败：${String(error)}`, undefined, "error"); } });
+function renderCloudDictionary(status: CloudDictionary): void {
+  const limit = status.limit || 2000;
+  if (status.loaded) {
+    cloudKeysStatus.textContent = t("cloudkeys.loaded", { keys: status.keys, limit });
+    if (status.path) cloudKeysPath.value = status.path;
+  } else if (status.path) {
+    cloudKeysStatus.textContent = t("cloudkeys.failed", { error: status.detail || status.path });
+  } else {
+    cloudKeysStatus.textContent = t("cloudkeys.empty");
+  }
+  cloudKeysLimit.value = String(limit);
+}
+
+async function refreshCloudDictionary(): Promise<void> {
+  try { renderCloudDictionary((await GetCloudDictionaryStatus()) as CloudDictionary); }
+  catch (error) { appendLog(`云字典状态读取失败：${String(error)}`, undefined, "error"); }
+}
+
+el<HTMLButtonElement>("#cloud-keys-load").addEventListener("click", async () => {
+  const path = cloudKeysPath.value.trim();
+  if (!path) return;
+  cloudKeysStatus.textContent = "…";
+  try { renderCloudDictionary((await SetCloudDictionaryPath(path)) as CloudDictionary); appendLog(`云字典已加载：${path}`); }
+  catch (error) { cloudKeysStatus.textContent = t("cloudkeys.failed", { error: String(error) }); }
+});
+el<HTMLButtonElement>("#cloud-keys-clear").addEventListener("click", async () => {
+  try { renderCloudDictionary((await SetCloudDictionaryPath("")) as CloudDictionary); cloudKeysPath.value = ""; }
+  catch (error) { cloudKeysStatus.textContent = t("cloudkeys.failed", { error: String(error) }); }
+});
+el<HTMLButtonElement>("#cloud-keys-apply").addEventListener("click", async () => {
+  const parsed = Number.parseInt(cloudKeysLimit.value, 10);
+  try { renderCloudDictionary((await SetCloudKeyLimit(Number.isFinite(parsed) ? parsed : 0)) as CloudDictionary); }
+  catch (error) { cloudKeysStatus.textContent = t("cloudkeys.failed", { error: String(error) }); }
+});
+
+el<HTMLButtonElement>("#key-manager-button").addEventListener("click", async () => { try { renderCatalog((await GetKeyCatalog()) as KeyEntry[]); clearCatalogReport(); void refreshCloudDictionary(); keysModal.showModal(); } catch (error) { appendLog(`密钥库载入失败：${String(error)}`, undefined, "error"); } });
 el<HTMLButtonElement>("#add-key-button").addEventListener("click", async (event) => { event.preventDefault(); const value = keyInput.value.replace(/\s/g, ""); if (!/^[\da-fA-F]{12}$/.test(value)) { showCatalogReport(t("keys.invalid_format"), "error"); return; } try { renderCatalog((await AddKey(value)) as KeyEntry[]); keyInput.value = ""; showCatalogReport(t("keys.added")); appendLog(t("keys.added")); } catch (error) { showCatalogReport(t("keys.add_failed", { error: String(error) }), "error"); appendLog(t("keys.add_failed", { error: String(error) }), undefined, "error"); } });
 el<HTMLButtonElement>("#import-keys-button").addEventListener("click", async (event) => { event.preventDefault(); try { const report = await ImportKeyDictionary(); if (!report.cancelled) { renderCatalog(report.keys as KeyEntry[]); showCatalogReport(`新增 ${report.added} · 重复 ${report.duplicates} · 非法 ${report.issues.length}`); report.issues.slice(0, 8).forEach((issue) => importReport.append(text("span", `第 ${issue.line} 行：${issue.message}`))); appendLog(`字典导入：新增 ${report.added}，重复 ${report.duplicates}，非法 ${report.issues.length}`); } } catch (error) { showCatalogReport(`导入失败：${String(error)}`, "error"); appendLog(`导入失败：${String(error)}`, undefined, "error"); } });
 el<HTMLButtonElement>("#export-keys-button").addEventListener("click", async (event) => { event.preventDefault(); try { const result = await ExportKeyDictionary(); if (!result.cancelled) appendLog(`已导出 ${result.count} 个密钥至 ${result.path}`); } catch (error) { appendLog(`导出失败：${String(error)}`, undefined, "error"); } });

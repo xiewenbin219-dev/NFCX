@@ -142,6 +142,11 @@ table { width: 100%; border-collapse: collapse; } th { position: sticky; top: 0;
 .access-panel { margin-top: 14px; padding: 12px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--row-bg); } .access-panel h3, .trailer-access h3, .diff-list h3 { margin-bottom: 8px; color: var(--text-strong); }
 .access-table th { position: static; } .access-table td, .access-table th { padding: 6px 8px; font-size: 8px; }
 .key-add-row { gap: 7px; margin-top: 16px; } .key-add-row input { flex: 1; } .key-add-row button { flex: none; }
+.cloud-key-row { display: flex; flex-wrap: wrap; align-items: center; gap: 7px; margin-top: 12px; padding: 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--row-bg); }
+.cloud-key-row > input[type="text"] { flex: 1 1 220px; min-width: 140px; }
+.cloud-key-row > input[type="number"] { width: 92px; flex: none; }
+.cloud-key-row > small { flex-basis: 100%; }
+.cloud-key-row > #cloud-keys-status { color: var(--accent); font-size: 9px; }
 .privacy-note { color: var(--muted); font-size: 9px; }
 .update-card { display: grid; gap: 5px; margin: 15px 0; padding: 11px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--row-bg); }
 .update-card > strong { color: var(--text-strong); font-size: 10px; }
