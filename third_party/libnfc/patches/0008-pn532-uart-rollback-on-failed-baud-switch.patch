@@ -1,0 +1,84 @@
+From: NFCX maintainers
+Subject: [PATCH] never leave the PN532 at a baud rate the host cannot reach
+
+The chip keeps its divider across a download-mode reset, so a session that
+switched the PN532 to 921600 and then failed to switch the host left the reader
+unreachable at the default speed ('Frame preamble+start code mismatch') until it
+was power cycled.
+
+Probe the requested speed on the host first: if the chip already runs there,
+nothing else is needed. Only fall back to SetSerialBaudRate when the link is
+silent, and roll the chip back to the default speed whenever the switch cannot
+be completed.
+
+--- a/libnfc/drivers/pn532_uart.c	2026-11-28 09:30:16.000000000 +0800
++++ b/libnfc/drivers/pn532_uart.c	2026-11-28 09:30:16.000000000 +0800
+@@ -295,25 +295,56 @@
+     return NULL;
+   }
+ 
+-  // A connstring speed above the default asks for a faster link. The chip stays
+-  // at 115200 until it is told otherwise, so send SetSerialBaudRate and only
+-  // then move the host port: this is what makes the UART path faster than
+-  // 115200 baud.
++  // A connstring speed above the default asks for a faster link. The chip may
++  // already run at that speed from an earlier session (the divider survives a
++  // download-mode reset), so try the host switch first and only talk
++  // SetSerialBaudRate when the link is still silent. Every failure path leaves
++  // the chip at a speed the host can reach: an abandoned switch used to leave
++  // the reader unreachable until it was power cycled.
+   if (ndd.speed != PN532_UART_DEFAULT_SPEED) {
+-    if (pn53x_set_serial_baudrate(pnd, ndd.speed) < 0) {
+-      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "Unable to set the PN532 serial baud rate to %" PRIu32, ndd.speed);
+-      pn532_uart_close(pnd);
+-      return NULL;
+-    }
++    bool switched = false;
+     uart_set_speed(DRIVER_DATA(pnd)->port, ndd.speed);
+-    // The chip needs a moment to switch its own divider before the first frame.
+ #ifdef _WIN32
+     Sleep(20);
+ #else
+     usleep(20000);
+ #endif
+-    if (pn53x_check_communication(pnd) < 0) {
+-      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "pn53x_check_communication failed at %" PRIu32 " baud", ndd.speed);
++    if (pn53x_check_communication(pnd) == 0) {
++      switched = true;
++    } else {
++      uart_set_speed(DRIVER_DATA(pnd)->port, PN532_UART_DEFAULT_SPEED);
++#ifndef _WIN32
++      usleep(50000);
++#endif
++      if (pn53x_check_communication(pnd) < 0) {
++        log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR,
++                "PN532 does not answer at %" PRIu32 " or %" PRIu32 " baud", ndd.speed, (uint32_t)PN532_UART_DEFAULT_SPEED);
++        pn532_uart_close(pnd);
++        return NULL;
++      }
++      if (pn53x_set_serial_baudrate(pnd, ndd.speed) == 0) {
++        uart_set_speed(DRIVER_DATA(pnd)->port, ndd.speed);
++#ifdef _WIN32
++        Sleep(20);
++#else
++        usleep(20000);
++#endif
++        if (pn53x_check_communication(pnd) == 0) {
++          switched = true;
++        }
++      }
++      if (!switched) {
++        uart_set_speed(DRIVER_DATA(pnd)->port, PN532_UART_DEFAULT_SPEED);
++#ifndef _WIN32
++        usleep(50000);
++#endif
++        pn53x_set_serial_baudrate(pnd, PN532_UART_DEFAULT_SPEED);
++      }
++    }
++    if (!switched) {
++      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR,
++              "Unable to run the PN532 link at %" PRIu32 " baud; reader returned to %" PRIu32 " baud",
++              ndd.speed, (uint32_t)PN532_UART_DEFAULT_SPEED);
+       pn532_uart_close(pnd);
+       return NULL;
+     }
