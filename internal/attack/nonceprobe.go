@@ -57,9 +57,12 @@ type NonceProbeConfig struct {
 
 // NonceSample is one collected round.
 type NonceSample struct {
-	Nonce    uint32
-	Next     uint32
-	Distance int
+	Nonce uint32
+	Next  uint32
+	// Keystream is what Crypto1 produced for uid^Next in that round. The static
+	// nested solver consumes exactly this value alongside the nonce.
+	Keystream uint32
+	Distance  int
 }
 
 // NonceProbeResult is the probe's verdict.
@@ -179,12 +182,14 @@ func (p *NonceProbe) session(ctx context.Context, config NonceProbeConfig, uid u
 		// Step 4: decrypt that nonce with a fresh cipher loaded from the known key.
 		encryptedNonce := binary.BigEndian.Uint32(response.Data[:4])
 		fresh := NewCrypto1(keyToUint64(config.Key))
-		next := encryptedNonce ^ fresh.Word(encryptedNonce^uid, true)
+		keystream := fresh.Word(encryptedNonce^uid, true)
+		next := encryptedNonce ^ keystream
 
 		samples = append(samples, NonceSample{
-			Nonce:    nonce,
-			Next:     next,
-			Distance: NonceDistance(nonce, next),
+			Nonce:     nonce,
+			Next:      next,
+			Keystream: keystream,
+			Distance:  NonceDistance(nonce, next),
 		})
 
 		// Step 5: close the new session so the next round starts clean.
