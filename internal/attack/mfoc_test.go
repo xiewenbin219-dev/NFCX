@@ -103,10 +103,13 @@ func TestMFoCProgressParserAcceptsArbitraryChunks(t *testing.T) {
 // The nested pre-flight must stay short: upstream's 20 probes cost minutes on a
 // real reader before the attack even starts.
 func TestMFoCArgumentsKeepTheProbeCountShort(t *testing.T) {
+	t.Setenv("NFCX_MFOC_PROBES", "")
 	args := mfocNestedArguments([]MFoCKnownKey{{Value: nfc.Key{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}}}, "/tmp/out.mfd")
 	joined := strings.Join(args, " ")
-	if !strings.Contains(joined, "-P 3") {
-		t.Fatalf("arguments lack a short probe count: %v", args)
+	// Without an explicit override mfoc keeps its own 20-probe default: cutting
+	// it short makes hard cards fail with "increase the probes".
+	if strings.Contains(joined, "-P ") {
+		t.Fatalf("arguments must not override the probe count by default: %v", args)
 	}
 	if !strings.Contains(joined, "-O /tmp/out.mfd") {
 		t.Fatalf("arguments lack the output path: %v", args)

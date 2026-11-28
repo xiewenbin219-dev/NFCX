@@ -220,27 +220,34 @@ func validateMFoCInvocation(invocation MFoCInvocation) error {
 	return nil
 }
 
-// mfocProbes keeps mfoc's nested pre-flight short.
+// mfocProbes returns an explicit -P value, or "" to keep mfoc's own default.
 //
-// Measured on a CH340 PN532: one distance probe costs ~15 s, and the upstream
-// default of 20 probes means 5 minutes of preamble before nested even starts.
-// Each probe already averages several nonce distances, so three are plenty for a
-// usable median; more only help when the first nested attempt fails.
+// Shortening the probe count looked like a win (20 probes cost ~15 s each on a
+// CH340 PN532) but it is wrong: cards that need the full probe sweep then fail
+// with "No success, maybe you should increase the probes". A card that PCR532
+// cracks in ~20 minutes needs exactly that long sweep, so NFCX must not cut it
+// short. NFCX_MFOC_PROBES still allows an explicit trade-off.
 func mfocProbes() string {
-	if value := strings.TrimSpace(os.Getenv("NFCX_MFOC_PROBES")); value != "" {
-		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 && parsed <= 100 {
-			return strconv.Itoa(parsed)
-		}
+	value := strings.TrimSpace(os.Getenv("NFCX_MFOC_PROBES"))
+	if value == "" {
+		return ""
 	}
-	return "3"
+	if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 && parsed <= 100 {
+		return strconv.Itoa(parsed)
+	}
+	return ""
 }
 
 // mfocNestedArguments adds the probe budget that only plain mfoc understands.
 // mfoc-hardnested shares mfocArguments but has its own CLI, so it must not see -P.
 func mfocNestedArguments(known []MFoCKnownKey, outputPath string) []string {
 	base := mfocArguments(known, outputPath)
+	probes := mfocProbes()
+	if probes == "" {
+		return base
+	}
 	trimmed := base[:len(base)-2] // drop "-O", outputPath
-	trimmed = append(trimmed, "-P", mfocProbes())
+	trimmed = append(trimmed, "-P", probes)
 	return append(trimmed, "-O", outputPath)
 }
 
