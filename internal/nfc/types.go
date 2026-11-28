@@ -91,6 +91,29 @@ type ClassicManufacturerWriter interface {
 	WriteManufacturerBlock(ctx context.Context, data [BlockSize]byte) error
 }
 
+// BitFrame is one raw ISO14443-A frame: the payload bytes plus the parity bit
+// that follows each byte. Parity travels separately because Crypto1 attacks
+// need to send frames whose parity the reader must not recompute.
+type BitFrame struct {
+	Data   []byte
+	Parity []byte
+}
+
+// RawTransceiver is an optional Reader capability for speaking ISO14443-A
+// below the MIFARE command layer. Nested/static-nonce attacks need it: they
+// build 0x60/0x61 authentication frames themselves, keep the Crypto1 state in
+// software, and deliberately emit the wrong parity. Nothing in the ordinary
+// Reader surface can express that, so this stays a separate capability that
+// callers must type-assert for.
+type RawTransceiver interface {
+	// TransceiveRaw sends bytes with CRC and easy framing disabled and returns
+	// whatever the card answers, untouched.
+	TransceiveRaw(ctx context.Context, data []byte) ([]byte, error)
+	// TransceiveBits sends a frame with caller-supplied parity and returns the
+	// response frame with the card's parity.
+	TransceiveBits(ctx context.Context, frame BitFrame) (BitFrame, error)
+}
+
 // DeviceDescriber is an optional Reader capability used after Open when a
 // backend can provide a friendly device name that enumeration cannot obtain.
 type DeviceDescriber interface {

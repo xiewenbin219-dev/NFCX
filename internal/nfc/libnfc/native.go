@@ -107,4 +107,6 @@ type nativeDriver interface {
 	readBlock(nativeHandle, byte) ([nfc.BlockSize]byte, nativeResult)
 	writeBlock(nativeHandle, byte, [nfc.BlockSize]byte) nativeResult
 	writeManufacturerBlock(nativeHandle, [nfc.BlockSize]byte) nativeResult
+	transceiveRaw(nativeHandle, []byte, int) ([]byte, nativeResult)
+	transceiveBits(nativeHandle, nfc.BitFrame, int) (nfc.BitFrame, nativeResult)
 }

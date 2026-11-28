@@ -439,3 +439,63 @@ var (
 	_ nfc.Reader           = (*Reader)(nil)
 	_ nfc.DeviceDescriber  = (*Reader)(nil)
 )
+
+// requireSelectedCard reports ErrNoCard unless a card is currently selected, so
+// raw frames can never be sprayed at an unknown target.
+func (r *Reader) requireSelectedCard(op string) error {
+	r.stateMu.Lock()
+	selected := r.card != nil
+	r.stateMu.Unlock()
+	if !selected {
+		return nfc.NewError(op, nfc.CodeNoCard, "no card is selected yet", nil)
+	}
+	return nil
+}
+
+// TransceiveRaw sends an ISO14443-A frame with CRC and easy framing disabled.
+// It is the primitive a Crypto1 dialogue starts from: the caller appends its own
+// CRC and reads the raw answer, including the plain tag nonce.
+func (r *Reader) TransceiveRaw(ctx context.Context, data []byte) ([]byte, error) {
+	handle, finish, err := r.beginOperation(ctx, "raw transceive")
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	if err := r.requireSelectedCard("raw transceive"); err != nil {
+		return nil, err
+	}
+	response, result := r.native.transceiveRaw(handle, data, 0)
+	if err := operationError(ctx, "raw transceive", result); err != nil {
+		r.invalidateSelectedCardOn(err)
+		return nil, err
+	}
+	// A raw exchange steps the Crypto1 state machine out of sync with any
+	// registration the reader believes it has.
+	r.stateMu.Lock()
+	r.card = nil
+	r.stateMu.Unlock()
+	return response, nil
+}
+
+// TransceiveBits sends a frame with caller-supplied parity bits and returns the
+// response with the card's parity. The wrong-parity trick that static-nonce
+// attacks depend on lives here.
+func (r *Reader) TransceiveBits(ctx context.Context, frame nfc.BitFrame) (nfc.BitFrame, error) {
+	handle, finish, err := r.beginOperation(ctx, "bit transceive")
+	if err != nil {
+		return nfc.BitFrame{}, err
+	}
+	defer finish()
+	if err := r.requireSelectedCard("bit transceive"); err != nil {
+		return nfc.BitFrame{}, err
+	}
+	response, result := r.native.transceiveBits(handle, frame, 0)
+	if err := operationError(ctx, "bit transceive", result); err != nil {
+		r.invalidateSelectedCardOn(err)
+		return nfc.BitFrame{}, err
+	}
+	r.stateMu.Lock()
+	r.card = nil
+	r.stateMu.Unlock()
+	return response, nil
+}

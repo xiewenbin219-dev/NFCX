@@ -51,6 +51,14 @@ func (s stubNative) writeBlock(nativeHandle, byte, [nfc.BlockSize]byte) nativeRe
 	return s.unavailable()
 }
 
+func (s stubNative) transceiveRaw(nativeHandle, []byte, int) ([]byte, nativeResult) {
+	return nil, nativeResult{code: nativeUnsupported, detail: "libnfc support requires CGO and the libnfc build tag"}
+}
+
+func (s stubNative) transceiveBits(nativeHandle, nfc.BitFrame, int) (nfc.BitFrame, nativeResult) {
+	return nfc.BitFrame{}, nativeResult{code: nativeUnsupported, detail: "libnfc support requires CGO and the libnfc build tag"}
+}
+
 func (s stubNative) writeManufacturerBlock(nativeHandle, [nfc.BlockSize]byte) nativeResult {
 	return s.unavailable()
 }

@@ -125,6 +125,23 @@ int nfcx_reader_write_manufacturer_block(
     nfcx_handle *handle, const uint8_t *data, size_t data_length, char *detail,
     size_t detail_capacity, size_t *detail_length);
 
+// Raw ISO14443-A primitives. PCR532 uses these to speak the Crypto1 protocol
+// itself (parity bits are computed in software), which no ordinary MIFARE
+// command path can do. They stay behind a separate capability so the normal
+// Reader surface keeps its safety guarantees.
+int nfcx_reader_transceive_bits(nfcx_handle *handle, const uint8_t *tx_bits,
+                                size_t tx_bit_count, const uint8_t *tx_parity,
+                                uint8_t *rx_bits, uint8_t *rx_parity,
+                                size_t rx_capacity_bits, size_t *rx_bit_count,
+                                char *detail, size_t detail_capacity,
+                                size_t *detail_length);
+
+int nfcx_reader_transceive_raw(nfcx_handle *handle, const uint8_t *tx,
+                               size_t tx_length, uint8_t *rx,
+                               size_t rx_capacity, size_t *rx_length,
+                               char *detail, size_t detail_capacity,
+                               size_t *detail_length);
+
 int nfcx_smoke(char *detail, size_t detail_capacity, size_t *detail_length);
 void nfcx_get_resource_count(nfcx_resource_count *output);
 

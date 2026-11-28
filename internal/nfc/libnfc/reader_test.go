@@ -1,6 +1,7 @@
 package libnfc
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
@@ -37,6 +38,14 @@ type fakeNative struct {
 	manufacturerWritten     [nfc.BlockSize]byte
 	authCalls               int
 	writeCalls              int
+	rawCalls                int
+	bitCalls                int
+	rawSent                 []byte
+	rawResponse             []byte
+	rawResult               nativeResult
+	bitSent                 nfc.BitFrame
+	bitResponse             nfc.BitFrame
+	bitResult               nativeResult
 	enforceAuth             bool
 	authenticated           bool
 
@@ -149,6 +158,25 @@ func (f *fakeNative) writeBlock(_ nativeHandle, block byte, data [nfc.BlockSize]
 		return nativeResult{code: nativeNotAuthenticated}
 	}
 	return f.writeResult
+}
+
+func (f *fakeNative) transceiveRaw(_ nativeHandle, data []byte, _ int) ([]byte, nativeResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.rawCalls++
+	f.rawSent = append([]byte(nil), data...)
+	return append([]byte(nil), f.rawResponse...), f.rawResult
+}
+
+func (f *fakeNative) transceiveBits(_ nativeHandle, frame nfc.BitFrame, _ int) (nfc.BitFrame, nativeResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.bitCalls++
+	f.bitSent = nfc.BitFrame{
+		Data:   append([]byte(nil), frame.Data...),
+		Parity: append([]byte(nil), frame.Parity...),
+	}
+	return f.bitResponse, f.bitResult
 }
 
 func (f *fakeNative) writeManufacturerBlock(_ nativeHandle, data [nfc.BlockSize]byte) nativeResult {
@@ -500,5 +528,86 @@ func TestReaderInvalidatesSelectionWhenCardChangesMidOperation(t *testing.T) {
 	}
 	if err := reader.Authenticate(context.Background(), 1, nfc.KeyTypeA, nfc.Key{}); !errors.Is(err, nfc.ErrNoCard) {
 		t.Fatalf("Authenticate() after replacement error = %v; want ErrNoCard until reselect", err)
+	}
+}
+
+func TestReaderTransceiveRawNeedsASelectedCard(t *testing.T) {
+	native := &fakeNative{card: nfc.CardInfo{UID: []byte{0x60, 0x8a, 0xc3, 0xa1}}}
+	reader := (&Backend{native: native}).NewReader()
+	if err := reader.Open(context.Background(), "mock:test"); err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	if _, err := reader.TransceiveRaw(context.Background(), []byte{0x60, 0x00}); !errors.Is(err, nfc.ErrNoCard) {
+		t.Fatalf("TransceiveRaw() error = %v; want ErrNoCard", err)
+	}
+	if native.rawCalls != 0 {
+		t.Fatalf("native raw calls = %d; want 0", native.rawCalls)
+	}
+}
+
+func TestReaderTransceiveRawForwardsBitsAndDropsSelection(t *testing.T) {
+	request := []byte{0x60, 0x00, 0x12, 0x34}
+	response := []byte{0xaa, 0xbb, 0xcc, 0xdd, 0xee}
+	native := &fakeNative{
+		card:        nfc.CardInfo{UID: []byte{0x60, 0x8a, 0xc3, 0xa1}},
+		rawResponse: response,
+	}
+	reader := (&Backend{native: native}).NewReader()
+	if err := reader.Open(context.Background(), "mock:test"); err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.CardInfo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := reader.TransceiveRaw(context.Background(), request)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got, response) {
+		t.Fatalf("response = %x; want %x", got, response)
+	}
+	if !bytes.Equal(native.rawSent, request) {
+		t.Fatalf("sent = %x; want %x", native.rawSent, request)
+	}
+	// A raw exchange desynchronises any Crypto1 state the reader believed in.
+	if _, err := reader.TransceiveRaw(context.Background(), request); !errors.Is(err, nfc.ErrNoCard) {
+		t.Fatalf("second TransceiveRaw() error = %v; want ErrNoCard", err)
+	}
+}
+
+func TestReaderTransceiveBitsKeepsCallerParity(t *testing.T) {
+	frame := nfc.BitFrame{
+		Data:   []byte{0xde, 0xad, 0xbe, 0xef},
+		Parity: []byte{1, 0, 1, 1},
+	}
+	native := &fakeNative{
+		card:        nfc.CardInfo{UID: []byte{0x60, 0x8a, 0xc3, 0xa1}},
+		bitResponse: nfc.BitFrame{Data: []byte{0x12, 0x34}, Parity: []byte{0, 1}},
+	}
+	reader := (&Backend{native: native}).NewReader()
+	if err := reader.Open(context.Background(), "mock:test"); err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+	if _, err := reader.CardInfo(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+
+	got, err := reader.TransceiveBits(context.Background(), frame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(got.Data, native.bitResponse.Data) || !bytes.Equal(got.Parity, native.bitResponse.Parity) {
+		t.Fatalf("response = %+v; want %+v", got, native.bitResponse)
+	}
+	if !bytes.Equal(native.bitSent.Parity, frame.Parity) {
+		t.Fatalf("parity mutated to %v; want %v", native.bitSent.Parity, frame.Parity)
+	}
+	if !bytes.Equal(native.bitSent.Data, frame.Data) {
+		t.Fatalf("data mutated to %x; want %x", native.bitSent.Data, frame.Data)
 	}
 }

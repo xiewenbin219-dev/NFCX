@@ -313,3 +313,73 @@ func nativeResources() resourceCount {
 		handles:  int(count.handles),
 	}
 }
+
+// transceiveRaw sends bytes with CRC and framing disabled and copies the raw
+// answer back. timeoutMilliseconds <= 0 waits indefinitely.
+func (cgoNative) transceiveRaw(handle nativeHandle, data []byte, timeoutMilliseconds int) ([]byte, nativeResult) {
+	native, result := cgoHandleFrom(handle)
+	if result.code != nativeOK {
+		return nil, result
+	}
+	if len(data) == 0 {
+		return nil, nativeResult{code: nativeInvalidArgument, detail: "raw frame is empty"}
+	}
+	output := make([]byte, 512)
+	var outputLength C.size_t
+	result = callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
+		return C.nfcx_reader_transceive_raw(
+			native.ptr,
+			(*C.uint8_t)(unsafe.Pointer(&data[0])),
+			C.size_t(len(data)),
+			(*C.uint8_t)(unsafe.Pointer(&output[0])),
+			C.size_t(len(output)),
+			&outputLength,
+			detail,
+			capacity,
+			length,
+		)
+	})
+	if result.code != nativeOK {
+		return nil, result
+	}
+	return output[:int(outputLength)], result
+}
+
+// transceiveBits sends a frame whose parity bits the caller computed and returns
+// the response bits together with the parity the card sent.
+func (cgoNative) transceiveBits(handle nativeHandle, frame nfc.BitFrame, timeoutMilliseconds int) (nfc.BitFrame, nativeResult) {
+	native, result := cgoHandleFrom(handle)
+	if result.code != nativeOK {
+		return nfc.BitFrame{}, result
+	}
+	if len(frame.Data) == 0 || len(frame.Parity) < len(frame.Data) {
+		return nfc.BitFrame{}, nativeResult{code: nativeInvalidArgument, detail: "bit frame needs data and one parity bit per byte"}
+	}
+	// A single ISO14443-A frame never carries more than 256 bytes.
+	output := make([]byte, 256)
+	outputParity := make([]byte, 256)
+	var outputBits C.size_t
+	result = callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
+		return C.nfcx_reader_transceive_bits(
+			native.ptr,
+			(*C.uint8_t)(unsafe.Pointer(&frame.Data[0])),
+			C.size_t(len(frame.Data)*8),
+			(*C.uint8_t)(unsafe.Pointer(&frame.Parity[0])),
+			(*C.uint8_t)(unsafe.Pointer(&output[0])),
+			(*C.uint8_t)(unsafe.Pointer(&outputParity[0])),
+			C.size_t(len(output)*8),
+			&outputBits,
+			detail,
+			capacity,
+			length,
+		)
+	})
+	if result.code != nativeOK {
+		return nfc.BitFrame{}, result
+	}
+	byteCount := (int(outputBits) + 7) / 8
+	if byteCount > len(output) {
+		return nfc.BitFrame{}, nativeResult{code: nativeInternal, detail: "C shim reported an impossible bit count"}
+	}
+	return nfc.BitFrame{Data: output[:byteCount], Parity: outputParity[:byteCount]}, result
+}

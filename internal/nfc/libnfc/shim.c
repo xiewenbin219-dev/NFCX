@@ -829,3 +829,78 @@ void nfcx_get_resource_count(nfcx_resource_count *output) {
   output->devices = atomic_load(&live_devices);
   output->handles = atomic_load(&live_handles);
 }
+
+// nfcx_reader_transceive_bits sends a raw ISO14443-A frame whose parity bits
+// are supplied by the caller, and returns the raw response bits plus their
+// parity. This is what makes a from-scratch Crypto1 dialogue possible: the
+// standard MIFARE helpers always compute parity for you, so they cannot express
+// the deliberately wrong parity that static-nonce attacks rely on.
+int nfcx_reader_transceive_bits(nfcx_handle *handle, const uint8_t *tx_bits,
+                                size_t tx_bit_count, const uint8_t *tx_parity,
+                                uint8_t *rx_bits, uint8_t *rx_parity,
+                                size_t rx_capacity_bits, size_t *rx_bit_count,
+                                char *detail, size_t detail_capacity,
+                                size_t *detail_length) {
+  if (rx_bit_count != NULL) {
+    *rx_bit_count = 0;
+  }
+  if (handle == NULL || handle->device == NULL) {
+    set_detail("reader is not open", detail, detail_capacity, detail_length);
+    return NFCX_ERR_NOT_OPEN;
+  }
+  if (tx_bits == NULL || tx_parity == NULL || tx_bit_count == 0 ||
+      rx_bits == NULL || rx_parity == NULL || rx_bit_count == NULL ||
+      rx_capacity_bits == 0) {
+    set_detail("invalid bit-frame buffers", detail, detail_capacity,
+               detail_length);
+    return NFCX_ERR_INVALID_ARGUMENT;
+  }
+  int result = nfc_initiator_transceive_bits(
+      handle->device, tx_bits, tx_bit_count, tx_parity, rx_bits,
+      rx_capacity_bits, rx_parity);
+  if (result < 0) {
+    return classify_command_failure(handle, result, NFCX_ERR_IO, detail,
+                                    detail_capacity, detail_length);
+  }
+  *rx_bit_count = (size_t)result;
+  set_detail(NULL, detail, detail_capacity, detail_length);
+  return NFCX_OK;
+}
+
+// nfcx_reader_transceive_raw sends bytes with CRC and easy framing disabled, so
+// the caller can append its own CRC and see the untouched answer. Authenticating
+// with a known key to harvest nonces needs exactly this: a plain 0x60/0x61
+// frame, no library-side CRC handling.
+int nfcx_reader_transceive_raw(nfcx_handle *handle, const uint8_t *tx,
+                               size_t tx_length, uint8_t *rx,
+                               size_t rx_capacity, size_t *rx_length,
+                               char *detail, size_t detail_capacity,
+                               size_t *detail_length) {
+  if (rx_length != NULL) {
+    *rx_length = 0;
+  }
+  if (handle == NULL || handle->device == NULL) {
+    set_detail("reader is not open", detail, detail_capacity, detail_length);
+    return NFCX_ERR_NOT_OPEN;
+  }
+  if (tx == NULL || tx_length == 0 || rx == NULL || rx_length == NULL ||
+      rx_capacity == 0) {
+    set_detail("invalid raw-frame buffers", detail, detail_capacity,
+               detail_length);
+    return NFCX_ERR_INVALID_ARGUMENT;
+  }
+
+  nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, false);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, false);
+  int result = nfc_initiator_transceive_bytes(handle->device, tx, tx_length, rx,
+                                              rx_capacity, -1);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, true);
+  nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, true);
+  if (result < 0) {
+    return classify_command_failure(handle, result, NFCX_ERR_IO, detail,
+                                    detail_capacity, detail_length);
+  }
+  *rx_length = (size_t)result;
+  set_detail(NULL, detail, detail_capacity, detail_length);
+  return NFCX_OK;
+}
