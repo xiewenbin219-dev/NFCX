@@ -142,6 +142,8 @@ type Service struct {
 	mfcukPipeline    *workflow.MFCUKPipelineService
 	hardnestedAttack *workflow.HardnestedService
 	staticNested     *workflow.StaticNestedService
+	staticAttack     *workflow.StaticNestedAttackService
+	targetCapture    *workflow.TargetCaptureService
 	mfkey32          *workflow.Mfkey32Service
 	cloud            *cloudDictionary
 	mfocLocator      *runtimebundle.Locator
@@ -193,7 +195,16 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 	keyScanner := workflow.NewKeyScanService(manager, keyStore)
 	dumpService := workflow.NewDumpService(manager)
 	keyRecovery := workflow.NewKeyRecoveryService(keyScanner, keyStore, mfcukPipeline, mfocAttack, hardnestedAttack, dumpService)
-	keyRecovery.SetNonceProbe(workflow.NewNonceProbeService(manager))
+	nonceProbe := workflow.NewNonceProbeService(manager)
+	keyRecovery.SetNonceProbe(nonceProbe)
+	// Third-generation cards: collect on the card, solve offline, verify on the
+	// card. Wired here so both the GUI and MCP can drive it.
+	staticNestedAttack := workflow.NewStaticNestedAttackService(nonceProbe, staticNested)
+	staticNestedAttack.SetBackdoorSolver(workflow.NewStaticNestedBackdoorService(manager, keyStore,
+		func(invocation attack.StaticNested1Invocation) attack.AttackEngine {
+			return attack.NewStaticNested1Engine(locator, invocation)
+		}))
+	targetCapture := workflow.NewTargetCaptureService(manager)
 	if client := cloudAPIFromEnvironment(); client != nil {
 		keyRecovery.SetCloudKeys(workflow.NewCloudKeyService(client))
 	}
@@ -227,6 +238,8 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 		bench:            workbench.New(),
 		keyScanner:       keyScanner,
 		keyRecovery:      keyRecovery,
+		staticAttack:     staticNestedAttack,
+		targetCapture:    targetCapture,
 		dumpService:      dumpService,
 		restoreService:   workflow.NewRestoreService(manager),
 		uidService:       workflow.NewUIDService(manager, workflow.FileUIDBackupStore{Root: uidBackupRoot}, workflow.NewGen1AUIDWriter(manager, locator)),

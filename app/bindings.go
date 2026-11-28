@@ -176,3 +176,14 @@ func (b *Bindings) StartMockTask() TaskDTO {
 func (b *Bindings) CancelMockTask(taskID string) error {
 	return b.service.CancelMockTask(taskID)
 }
+
+// RecoverStaticNestedAuto drives the third-generation card flow: collect nonce
+// and keystream on the card, solve offline, verify on the card.
+func (b *Bindings) RecoverStaticNestedAuto(request RecoverStaticNestedRequestDTO) (RecoverStaticNestedResultDTO, error) {
+	return b.service.RecoverStaticNestedAuto(request)
+}
+
+// CaptureCardTraces emulates a card so a real reader authenticates against it.
+func (b *Bindings) CaptureCardTraces(uid string, wanted int, timeoutSeconds int) (CaptureTracesResultDTO, error) {
+	return b.service.CaptureCardTraces(uid, wanted, timeoutSeconds)
+}
