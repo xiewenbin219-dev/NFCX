@@ -116,3 +116,14 @@ func TestMFoCArgumentsKeepTheProbeCountShort(t *testing.T) {
 		t.Fatalf("NFCX_MFOC_PROBES was ignored: %s", got)
 	}
 }
+
+// Darkside must use the stock mfcuk command line and short delays.
+func TestMFCUKArgumentsAreAcceptedByStockMfcuk(t *testing.T) {
+	args := strings.Join(mfcukArguments(), " ")
+	if strings.Contains(args, "0:A") {
+		t.Fatalf("mfcukArguments() uses the PCR532-only sector suffix: %s", args)
+	}
+	if !strings.Contains(args, "-R 0") || !strings.Contains(args, "-s 10 -S 10") {
+		t.Fatalf("mfcukArguments() = %s, want short delays and -R 0", args)
+	}
+}
