@@ -16,14 +16,23 @@ var supportedUARTBauds = map[string]struct{}{
 }
 
 // RequestedUARTBaud returns the baud rate NFCX should ask for on pn532_uart
-// links, taken from NFCX_PN532_BAUD. An empty result keeps libnfc's 115200
-// default, so nothing changes unless the user opts in.
+// links.
+//
+// 921600 is the default because it measured 18.3 authentications/second versus
+// 11.5 at 115200 on a CH340 PN532; libnfc now probes the fast link first and
+// rolls the chip back when it does not answer, so a reader that cannot do it
+// still opens (one extra ~20 ms probe). NFCX_PN532_BAUD overrides the choice and
+// an empty string forces libnfc's 115200 default.
 func RequestedUARTBaud() string {
-	value := strings.TrimSpace(os.Getenv("NFCX_PN532_BAUD"))
-	if _, ok := supportedUARTBauds[value]; !ok {
-		return ""
+	value, configured := os.LookupEnv("NFCX_PN532_BAUD")
+	if configured {
+		value = strings.TrimSpace(value)
+		if _, ok := supportedUARTBauds[value]; !ok {
+			return ""
+		}
+		return value
 	}
-	return value
+	return "921600"
 }
 
 // ApplyUARTBaud appends the requested speed to a pn532_uart connstring that does

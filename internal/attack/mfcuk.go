@@ -143,8 +143,14 @@ func (e *MFCUKEngine) Run(ctx context.Context, request AttackRequest, emit func(
 	return result, nil
 }
 
+// mfcukArguments keeps darkside moving.
+//
+// Stock mfcuk 0.3.8 only accepts -R <sector> or -R -1 (the ":A" suffix is a
+// PCR532-fork extension and makes this build print its usage and exit), and its
+// default 250 ms inter-request delays cost a factor of six: measured 6.7
+// attempts/second at -s 10 -S 10 versus 1.1 at the defaults.
 func mfcukArguments() []string {
-	return []string{"-C", "-R", "0:A", "-s", "250", "-S", "250", "-v", "2"}
+	return []string{"-C", "-R", "0", "-s", "10", "-S", "10", "-v", "2"}
 }
 
 func parseMFCUKVersion(streams ...[]byte) string {
