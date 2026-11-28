@@ -79,3 +79,21 @@ cd ~/data/hermes/project/nfcx-flutter
 cd ~/data/hermes/project/nfcx-flutter
 go test ./internal/workflow/ -run "NonceDistance|AbandonsNested" -v
 ```
+
+## 真机实测补充（2026-11-28，CH340 PN532 @115200）
+
+| 观测 | 数值 |
+|---|---|
+| 单次**失败**认证耗时 | ~80 ms（12 次/秒）；连续不重选卡 56 ms（18 次/秒） |
+| mfoc 一个 distance probe | ~15 s |
+| mfoc 默认 20 probes | 300 s 才轮到 nested |
+| `-P 3` 全程 | 64 s 后报 `No success` |
+| `-P 8` 全程 | 140 s 后报 `No success` |
+
+结论：卡片 nonce 距离稳定 64（PRNG 健康）时 nested 仍可能失败，这不是探测次数问题，
+该卡属于必须 hardnested 的类型。NFCX 现在默认 `-P 3`（可用 `NFCX_MFOC_PROBES` 覆盖），
+失败后按第 4 步自动转 hardnested，省掉 5 分钟空转。
+
+另一个坑：**mfoc/libnfc 跑完会把 CH340 的 tty 留在坏状态**，下一次 open 报
+`Serial port already claimed`。`stty -F /dev/ttyUSB0 115200 raw -echo` 100% 清掉（3/3 复现），
+已接进 `internal/nfc/libnfc/uart_reset_linux.go`，每次打开前自动执行。

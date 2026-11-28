@@ -78,6 +78,13 @@ NFCX_CLOUD_KEYS=/path/to/key.bin go test ./internal/keys/ -run TestLoadRealCloud
 # 起应用后看 stderr 首行是否为 "cloud dictionary: 1862298 unique keys from ..."
 ```
 
+## 实测边界（2026-11-28）
+
+失败认证在真机上是 ~80 ms/次（卡不回包，读卡器等超时），所以云字典档不是"越大越强"：
+800 把 × 17 个未知槽 ≈ 18 分钟。现在默认 **300 把 / 最多 2 个槽 / 90 秒预算**，
+命中一把立刻交给 Nested，命中不了就转攻击。可用 `NFCX_CLOUD_TOP`、`NFCX_CLOUD_SLOTS`(面板 slots)、
+`NFCX_SCAN_BUDGET` 调整。
+
 ## 边界
 
 - `key.bin` 是厂商云端数据，公开可下载但不属于本仓库；仓库不内置、不再分发。
