@@ -39,7 +39,9 @@ func newCloudDictionary() *cloudDictionary {
 			limit = parsed
 		}
 	}
-	budget := time.Duration(0)
+	// A dictionary pass must never look like a hang: without an explicit budget
+	// the cloud tier gets 90 seconds, then the caller falls through to an attack.
+	budget := 90 * time.Second
 	if value := strings.TrimSpace(os.Getenv("NFCX_SCAN_BUDGET")); value != "" {
 		if seconds, err := atoiPositive(value); err == nil {
 			budget = time.Duration(seconds) * time.Second
@@ -59,15 +61,22 @@ func (c *cloudDictionary) resolvePath() string {
 	if path := strings.TrimSpace(os.Getenv("NFCX_CLOUD_KEYS")); path != "" {
 		return path
 	}
-	candidates := make([]string, 0, 4)
+	candidates := make([]string, 0, 8)
 	if executable, err := os.Executable(); err == nil {
 		candidates = append(candidates, filepath.Join(filepath.Dir(executable), "key.bin"))
 	}
+	// The application's own data directory is ~/.config/NFCX (upper case, see
+	// keyStorePath in service.go), so that is where a user would naturally drop
+	// key.bin. Both spellings are accepted because Linux would otherwise treat
+	// them as two unrelated directories.
 	if dir, err := os.UserConfigDir(); err == nil {
-		candidates = append(candidates, filepath.Join(dir, "nfcx", "key.bin"))
+		candidates = append(candidates,
+			filepath.Join(dir, "NFCX", "key.bin"),
+			filepath.Join(dir, "nfcx", "key.bin"))
 	}
 	if dir, err := os.UserHomeDir(); err == nil {
 		candidates = append(candidates,
+			filepath.Join(dir, ".local", "share", "NFCX", "key.bin"),
 			filepath.Join(dir, ".local", "share", "nfcx", "key.bin"),
 			filepath.Join(dir, ".nfcx", "key.bin"))
 	}

@@ -294,6 +294,9 @@ func (s *Service) StartKeyScan(discardDirty bool) (TaskDTO, error) {
 			Card: card, CloudKeys: cloudKeys, CloudLimit: cloudLimit, TimeBudget: scanBudget,
 		}, func(progress workflow.KeyScanProgress) {
 			message := fmt.Sprintf("[%s] Sector %d · Key %s · 已尝试 %d · 已找到 %d", scanPhaseLabel(progress.Phase), progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
+			if progress.CloudLimit > 0 {
+				message = fmt.Sprintf("[%s %d/%d] Sector %d · Key %s · 已尝试 %d · 已找到 %d", scanPhaseLabel(progress.Phase), progress.CloudIndex, progress.CloudLimit, progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
+			}
 			if progress.Matched {
 				message = fmt.Sprintf("Sector %d Key %s 已验证", progress.Sector, keyTypeName(progress.KeyType))
 			}

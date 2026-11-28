@@ -186,7 +186,7 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		emitter(KeyRecoveryEvent{
 			Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning,
 			Progress: recoveryScanProgress(layout, progress.Sector, progress.KeyType),
-			Message:  fmt.Sprintf("第 1/5 步（%s）：Sector %d Key %s，已尝试 %d，已找到 %d", keyScanPhaseName(progress.Phase), progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found),
+			Message:  scanStepMessage(progress),
 			Sector:   progress.Sector, KeyType: progress.KeyType, KeyTypeSet: true,
 			Attempted: progress.Attempted, Found: progress.Found,
 		})
@@ -555,4 +555,16 @@ func keyScanPhaseName(phase string) string {
 	default:
 		return "字典"
 	}
+}
+
+// scanStepMessage renders step 1 progress, including the cloud dictionary index
+// so a long dictionary pass visibly moves instead of looking stuck.
+func scanStepMessage(progress KeyScanProgress) string {
+	if progress.CloudLimit > 0 {
+		return fmt.Sprintf("第 1/5 步（%s %d/%d）：Sector %d Key %s，已尝试 %d，已找到 %d",
+			keyScanPhaseName(progress.Phase), progress.CloudIndex, progress.CloudLimit,
+			progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found)
+	}
+	return fmt.Sprintf("第 1/5 步（%s）：Sector %d Key %s，已尝试 %d，已找到 %d",
+		keyScanPhaseName(progress.Phase), progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found)
 }

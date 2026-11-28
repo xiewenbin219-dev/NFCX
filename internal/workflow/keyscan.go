@@ -49,6 +49,11 @@ type KeyScanProgress struct {
 	Source    keys.Source
 	Matched   bool
 	Phase     string
+
+	// CloudIndex/CloudLimit let the GUI show "1234/800" instead of a frozen
+	// counter while a dictionary pass grinds.
+	CloudIndex int
+	CloudLimit int
 }
 
 type KeyScanResult struct {
@@ -80,10 +85,11 @@ const (
 	KeyScanPhaseExtended = "extended"
 )
 
-// DefaultCloudLimit bounds a cloud dictionary pass. At 921600 baud one
-// authentication costs well under a millisecond, so 2000 keys across 32 slots is
-// tens of seconds; raising it trades time for coverage.
-const DefaultCloudLimit = 2000
+// DefaultCloudLimit bounds a cloud dictionary pass. A real card costs 3-5 ms per
+// authentication, so 800 keys across the unresolved slots is already ~1-2
+// minutes; anything larger feels like a hang to the user and rarely helps,
+// because cards that use a dictionary key usually hit in the first few hundred.
+const DefaultCloudLimit = 800
 
 // scanSlot identifies one authenticatable slot on the card.
 type scanSlot struct {
@@ -259,6 +265,18 @@ func (s *KeyScanService) scanPass(
 	result *KeyScanResult,
 	emit func(KeyScanProgress),
 ) (bool, error) {
+	// A dictionary pass emits once per authentication, which floods the Wails
+	// bridge (tens of thousands of events) and makes the GUI look frozen. Emit
+	// at most every progressInterval, but always emit matches immediately.
+	const progressInterval = 150 * time.Millisecond
+	lastEmit := time.Time{}
+	emitThrottled := func(progress KeyScanProgress, force bool) {
+		if !force && time.Since(lastEmit) < progressInterval {
+			return
+		}
+		lastEmit = time.Now()
+		emit(progress)
+	}
 	hit := false
 	for sector := 0; sector < sectors; sector++ {
 		if stopOnHit && hit {
@@ -278,7 +296,8 @@ func (s *KeyScanService) scanPass(
 			if _, resolved := done[slot]; resolved {
 				continue
 			}
-			for _, candidate := range source(sector, keyType) {
+			list := source(sector, keyType)
+			for candidateIndex, candidate := range list {
 				if err := ctx.Err(); err != nil {
 					return false, err
 				}
@@ -298,6 +317,10 @@ func (s *KeyScanService) scanPass(
 					Found: len(result.Matches), KeyID: candidate.recordID,
 					Source: candidate.source, Phase: phase,
 				}
+				if phase == KeyScanPhaseCloud {
+					progress.CloudIndex = candidateIndex + 1
+					progress.CloudLimit = len(list)
+				}
 				if authErr == nil {
 					recordID, verifyErr := s.acceptKey(cardID, sector, keyType, candidate)
 					if verifyErr != nil {
@@ -315,10 +338,10 @@ func (s *KeyScanService) scanPass(
 						result.CloudHits++
 					}
 					hit = true
-					emit(progress)
+					emitThrottled(progress, true)
 					break
 				}
-				emit(progress)
+				emitThrottled(progress, false)
 				if errors.Is(authErr, nfc.ErrAuthenticationFailed) {
 					continue
 				}
