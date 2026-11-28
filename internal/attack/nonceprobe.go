@@ -62,7 +62,12 @@ type NonceSample struct {
 	// Keystream is what Crypto1 produced for uid^Next in that round. The static
 	// nested solver consumes exactly this value alongside the nonce.
 	Keystream uint32
-	Distance  int
+	// EncryptedNonce and EncryptedParity are the raw bytes and parity bits the tag
+	// sent for the re-issued authentication. The backdoored-nested attack needs
+	// them as they arrived on the wire.
+	EncryptedNonce  uint32
+	EncryptedParity [4]byte
+	Distance        int
 }
 
 // NonceProbeResult is the probe's verdict.
@@ -185,11 +190,19 @@ func (p *NonceProbe) session(ctx context.Context, config NonceProbeConfig, uid u
 		keystream := fresh.Word(encryptedNonce^uid, true)
 		next := encryptedNonce ^ keystream
 
+		var observedParity [4]byte
+		for index := 0; index < 4; index++ {
+			if index < len(response.Parity) {
+				observedParity[index] = response.Parity[index] & 1
+			}
+		}
 		samples = append(samples, NonceSample{
-			Nonce:     nonce,
-			Next:      next,
-			Keystream: keystream,
-			Distance:  NonceDistance(nonce, next),
+			Nonce:           nonce,
+			Next:            next,
+			Keystream:       keystream,
+			EncryptedNonce:  encryptedNonce,
+			EncryptedParity: observedParity,
+			Distance:        NonceDistance(nonce, next),
 		})
 
 		// Step 5: close the new session so the next round starts clean.

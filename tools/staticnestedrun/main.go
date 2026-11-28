@@ -36,6 +36,7 @@ func main() {
 	sector := flag.Int("sector", 0, "target sector to recover")
 	keyTypeArg := flag.String("keytype", "A", "target key type, A or B")
 	samples := flag.Int("samples", 3, "probe rounds per seed")
+	verifyLimit := flag.Int("verify", 2000, "how many candidates to authenticate against the card")
 	flag.Parse()
 
 	seeds, err := parseSeeds(*seedsArg)
@@ -77,7 +78,13 @@ func main() {
 		func(invocation attack.StaticNestedInvocation) attack.AttackEngine {
 			return attack.NewStaticNestedEngine(locator, invocation)
 		})
+	backdoor := workflow.NewStaticNestedBackdoorService(manager, store,
+		func(invocation attack.StaticNested1Invocation) attack.AttackEngine {
+			return attack.NewStaticNested1Engine(locator, invocation)
+		})
+	backdoor.VerifyLimit = *verifyLimit
 	service := workflow.NewStaticNestedAttackService(probe, solver)
+	service.SetBackdoorSolver(backdoor)
 
 	result, runErr := service.Run(ctx, workflow.StaticNestedAutoRequest{
 		Card: card, Seeds: seeds, Sector: *sector, KeyType: keyType, Samples: *samples,

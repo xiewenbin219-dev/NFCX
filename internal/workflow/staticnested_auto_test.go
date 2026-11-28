@@ -159,3 +159,17 @@ func hexKey(key nfc.Key) string {
 	}
 	return string(out)
 }
+
+func TestStaticNestedReplyDetection(t *testing.T) {
+	static := []attack.StaticNestedPair{{Nonce: 5, Keystream: 7}, {Nonce: 5, Keystream: 7}}
+	if !isStaticNestedReply(static) {
+		t.Fatal("identical replies must be recognised as static")
+	}
+	changing := []attack.StaticNestedPair{{Nonce: 5, Keystream: 7}, {Nonce: 6, Keystream: 7}}
+	if isStaticNestedReply(changing) {
+		t.Fatal("differing replies must not be treated as static")
+	}
+	if isStaticNestedReply([]attack.StaticNestedPair{{Nonce: 5}}) {
+		t.Fatal("a single pair cannot prove a static reply")
+	}
+}

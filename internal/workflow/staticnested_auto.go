@@ -56,6 +56,14 @@ type NonceCollector interface {
 type StaticNestedAttackService struct {
 	probe NonceCollector
 	solve *StaticNestedService
+	// backdoor solves the static-encrypted-nonce case from a single captured
+	// trace; it is optional.
+	backdoor *StaticNestedBackdoorService
+}
+
+// SetBackdoorSolver attaches the backdoored-nested solver.
+func (s *StaticNestedAttackService) SetBackdoorSolver(service *StaticNestedBackdoorService) {
+	s.backdoor = service
 }
 
 // NewStaticNestedAttackService wires the probe and the solver together.
@@ -127,6 +135,14 @@ func (s *StaticNestedAttackService) Run(ctx context.Context, request StaticNeste
 		result.Pairs[0].Nonce, result.Pairs[0].Keystream,
 		result.Pairs[1].Nonce, result.Pairs[1].Keystream))
 
+	// A card whose nested reply never changes has a static encrypted nonce: the
+	// two-pair dual solver degenerates there, but the backdoored-nested solver is
+	// built exactly for this trace.
+	if s.backdoor != nil && isStaticNestedReply(result.Pairs) {
+		note("nested 回复恒定，改用 backdoored-nested 求解（单次采样）")
+		return s.backdoor.Solve(ctx, request, result, emit)
+	}
+
 	solved, err := s.solve.Recover(ctx, StaticNestedRequest{
 		Card:    request.Card,
 		Pairs:   result.Pairs,
@@ -166,4 +182,12 @@ func describeKey(key nfc.Key) string {
 		out[index*2+1] = hexDigits[value&0x0f]
 	}
 	return string(out)
+}
+
+// isStaticNestedReply reports whether both pairs describe the same tag reply.
+func isStaticNestedReply(pairs []attack.StaticNestedPair) bool {
+	if len(pairs) < 2 {
+		return false
+	}
+	return pairs[0].Nonce == pairs[1].Nonce && pairs[0].Keystream == pairs[1].Keystream
 }
