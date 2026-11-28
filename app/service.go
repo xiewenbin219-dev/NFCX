@@ -193,6 +193,10 @@ func newService(emitter EventEmitter, config mockTaskConfig) *Service {
 	keyScanner := workflow.NewKeyScanService(manager, keyStore)
 	dumpService := workflow.NewDumpService(manager)
 	keyRecovery := workflow.NewKeyRecoveryService(keyScanner, keyStore, mfcukPipeline, mfocAttack, hardnestedAttack, dumpService)
+	keyRecovery.SetNonceProbe(workflow.NewNonceProbeService(manager))
+	if client := cloudAPIFromEnvironment(); client != nil {
+		keyRecovery.SetCloudKeys(workflow.NewCloudKeyService(client))
+	}
 	configRoot, _ := os.UserConfigDir()
 	keyStorePath := ""
 	uidBackupRoot := ""
@@ -629,4 +633,23 @@ func (s *Service) SetCloudKeyLimit(limit int) (CloudDictionaryDTO, error) {
 		return CloudDictionaryDTO{}, nil
 	}
 	return s.cloud.setLimit(limit)
+}
+
+// cloudAPIFromEnvironment builds the per-UID key client, or nil when the feature
+// is switched off. The endpoint and app id are configurable so a user is never
+// locked to one service: NFCX_CLOUD_API=off disables it entirely.
+func cloudAPIFromEnvironment() *keys.CloudAPI {
+	enabled := strings.ToLower(strings.TrimSpace(os.Getenv("NFCX_CLOUD_API")))
+	switch enabled {
+	case "0", "off", "false", "no":
+		return nil
+	}
+	client := keys.NewCloudAPI()
+	if endpoint := strings.TrimSpace(os.Getenv("NFCX_CLOUD_API_ENDPOINT")); endpoint != "" {
+		client.Endpoint = endpoint
+	}
+	if appID := strings.TrimSpace(os.Getenv("NFCX_CLOUD_API_APPID")); appID != "" {
+		client.AppID = appID
+	}
+	return client
 }

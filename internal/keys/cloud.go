@@ -137,6 +137,17 @@ func (c *CloudKeys) add(key nfc.Key) {
 	c.keys = append(c.keys, key)
 }
 
+// NewCloudKeysFromList wraps an in-memory key list in the same container the file
+// loaders produce, so a per-card answer from the cloud service can be fed to the
+// ordinary scan without a temporary file.
+func NewCloudKeysFromList(list []nfc.Key) *CloudKeys {
+	cloud := &CloudKeys{path: "cloud-api", index: make(map[nfc.Key]struct{}, len(list)), loaded: true}
+	for _, key := range list {
+		cloud.add(key)
+	}
+	return cloud
+}
+
 // LoadCloudDictionaries merges several dictionaries (PCR532 lets users pick more
 // than one cloud key list) into a single ordered set, first file first.
 func LoadCloudDictionaries(paths []string) (*CloudKeys, error) {

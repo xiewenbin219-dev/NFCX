@@ -94,6 +94,9 @@ type KeyRecoveryRequest struct {
 }
 
 type KeyRecoveryResult struct {
+	// CloudAPIKeys is how many candidates the per-UID service returned.
+	CloudAPIKeys int
+
 	Card                nfc.CardInfo
 	Steps               []KeyRecoveryStep
 	Outcome             KeyRecoveryOutcome
@@ -156,7 +159,20 @@ type KeyRecoveryService struct {
 	mfoc       keyRecoveryMFoC
 	hardnested keyRecoveryHardnested
 	reader     keyRecoveryReader
+	// probe is optional. When present, step 3 asks the card whether nested can
+	// work before spending minutes on it.
+	probe *NonceProbeService
+	// cloud is optional. When present, step 1 starts from the keys the per-UID
+	// service already knows about this card, which is PCR532's fast path.
+	cloud *CloudKeyService
 }
+
+// SetCloudKeys attaches the per-UID cloud key service.
+func (s *KeyRecoveryService) SetCloudKeys(cloud *CloudKeyService) { s.cloud = cloud }
+
+// SetNonceProbe attaches the nonce probe used to gate the nested step. A nil
+// probe simply disables the gate.
+func (s *KeyRecoveryService) SetNonceProbe(probe *NonceProbeService) { s.probe = probe }
 
 func NewKeyRecoveryService(scanner *KeyScanService, store *keys.Store, mfcuk *MFCUKPipelineService, mfoc *MFoCService, hardnested *HardnestedService, reader *DumpService) *KeyRecoveryService {
 	return &KeyRecoveryService{scanner: scanner, keys: store, mfcuk: mfcuk, mfoc: mfoc, hardnested: hardnested, reader: reader}
@@ -178,11 +194,30 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 	result.TotalSectors, _ = layout.SectorCount()
 	emitter := keyRecoveryEmitter(emit)
 
+	cloudKeys := request.CloudKeys
+	cloudLimit := request.CloudLimit
 	updateRecoveryStep(&result, emitter, 1, KeyRecoveryRunning, 0, false, "第 1/5 步：扫描历史记录、用户字典和常见密钥")
+	// PCR532's fastest path first: ask the per-UID service, then verify whatever
+	// it returns against this very card before trusting any of it.
+	if s.cloud != nil {
+		emitter(KeyRecoveryEvent{Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning, Message: "第 1/5 步：正在查询云端密钥库"})
+		lookup, lookupErr := s.cloud.Lookup(ctx, request.Card)
+		if lookupErr != nil {
+			emitter(KeyRecoveryEvent{Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning,
+				Message: "云端密钥查询失败，继续用本地字典：" + lookupErr.Error()})
+		} else {
+			emitter(KeyRecoveryEvent{Step: 1, Stage: KeyRecoveryCommonKeys, Status: KeyRecoveryRunning, Message: lookup.Message})
+			result.CloudAPIKeys = len(lookup.Keys)
+			if dictionary := lookup.Dictionary(); dictionary != nil {
+				cloudKeys = dictionary
+				cloudLimit = len(lookup.Keys)
+			}
+		}
+	}
 	result.Scan, err = s.scanner.Scan(ctx, KeyScanRequest{
 		Card:       request.Card,
-		CloudKeys:  request.CloudKeys,
-		CloudLimit: request.CloudLimit,
+		CloudKeys:  cloudKeys,
+		CloudLimit: cloudLimit,
 		CloudSlots: request.CloudSlots,
 		TimeBudget: request.ScanBudget,
 	}, func(progress KeyScanProgress) {
@@ -279,7 +314,16 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		} else if s.mfoc == nil || !device.CapabilitiesFor(request.Device).Nested {
 			nestedErr = errors.New("当前读卡器未启用 Nested 或 MFOC 不可用")
 			updateRecoveryStep(&result, emitter, 3, KeyRecoveryUnavailable, 60, false, "第 3/5 步不可用："+nestedErr.Error())
+		} else if skipNested, gateMessage := s.nonceGate(ctx, request, layout); skipNested {
+			// The card's PRNG advances too far between authentications for nested
+			// to have any chance. Saying so up front is what PCR532 does, and it
+			// saves the minutes mfoc would spend proving it again.
+			nestedErr = nil
+			updateRecoveryStep(&result, emitter, 3, KeyRecoverySkipped, 60, false, "第 3/5 步跳过："+gateMessage)
 		} else {
+			if gateMessage != "" {
+				emitter(KeyRecoveryEvent{Step: 3, Stage: KeyRecoveryNested, Status: KeyRecoveryRunning, Message: "第 3/5 步：" + gateMessage})
+			}
 			nestedTimeout := request.NestedTimeout
 			if nestedTimeout <= 0 {
 				nestedTimeout = defaultRecoveryNestedTimeout
@@ -570,4 +614,52 @@ func scanStepMessage(progress KeyScanProgress) string {
 	}
 	return fmt.Sprintf("第 1/5 步（%s）：Sector %d Key %s，已尝试 %d，已找到 %d",
 		keyScanPhaseName(progress.Phase), progress.Sector, recoveryKeyTypeName(progress.KeyType), progress.Attempted, progress.Found)
+}
+
+// nonceGate probes the card with a key we already hold and reports whether the
+// nested step is worth attempting. A reader that cannot speak the raw Crypto1
+// dialogue simply does not gate anything: the flow behaves exactly as before.
+func (s *KeyRecoveryService) nonceGate(ctx context.Context, request KeyRecoveryRequest, layout mifare.Layout) (bool, string) {
+	if s.probe == nil {
+		return false, ""
+	}
+	key, keyType, block, ok := s.probeSeedKey(request.Card, layout)
+	if !ok {
+		return false, ""
+	}
+	result, err := s.probe.Probe(ctx, NonceProbeRequest{Key: key, KeyType: keyType, Block: block, Samples: 3})
+	if err != nil {
+		if errors.Is(err, ErrNonceProbeUnsupported) {
+			return false, ""
+		}
+		return false, "nonce 探测失败，继续按原流程执行：" + err.Error()
+	}
+	if result.Attempts == 0 {
+		return false, ""
+	}
+	if NestedFeasible(result) {
+		return false, describeProbe(result) + "，Nested 可行"
+	}
+	return true, describeProbe(result) + "，远超嵌套搜索窗口，转入 Hardnested"
+}
+
+// probeSeedKey picks the first verified key we already hold, which is what the
+// probe needs to open a Crypto1 dialogue at all.
+func (s *KeyRecoveryService) probeSeedKey(card nfc.CardInfo, layout mifare.Layout) (nfc.Key, nfc.KeyType, byte, bool) {
+	if s.keys == nil {
+		return nfc.Key{}, nfc.KeyTypeA, 0, false
+	}
+	for _, sectorKeys := range recoverySectorKeys(s.keys, card, layout) {
+		trailer, err := layout.TrailerBlock(sectorKeys.Sector)
+		if err != nil {
+			continue
+		}
+		if sectorKeys.KeyA != nil {
+			return *sectorKeys.KeyA, nfc.KeyTypeA, byte(trailer), true
+		}
+		if sectorKeys.KeyB != nil {
+			return *sectorKeys.KeyB, nfc.KeyTypeB, byte(trailer), true
+		}
+	}
+	return nfc.Key{}, nfc.KeyTypeA, 0, false
 }

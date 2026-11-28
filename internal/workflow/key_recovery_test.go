@@ -358,3 +358,113 @@ func TestKeyRecoveryAbandonsNestedWhenNonceDistanceIsUnusable(t *testing.T) {
 		t.Fatalf("run reported a failed step: %d (%s)", result.FailedStep, result.FailedStage)
 	}
 }
+
+// cloudLookupStub answers like the per-UID service does.
+type cloudLookupStub struct {
+	keys []nfc.Key
+	err  error
+	uid  []byte
+}
+
+func (c *cloudLookupStub) LookupKeys(_ context.Context, uid []byte) ([]nfc.Key, error) {
+	c.uid = append([]byte(nil), uid...)
+	return c.keys, c.err
+}
+
+func TestKeyRecoveryStartsFromCloudKeys(t *testing.T) {
+	card := nfc.CardInfo{UID: []byte{0x60, 0x8a, 0xc3, 0xa1}, ATQA: [2]byte{0, 4}, SAK: 0x08}
+	store := keys.NewStore()
+	lookup := &cloudLookupStub{keys: []nfc.Key{{0xa0, 0xa1, 0xa2, 0xa3, 0xa4, 0xa5}, {0xff, 0xff, 0xff, 0xff, 0xff, 0xff}}}
+
+	var seenRequest KeyScanRequest
+	service := &KeyRecoveryService{
+		keys: store,
+		scanner: recoveryScannerStub{run: func(_ context.Context, request KeyScanRequest, _ func(KeyScanProgress)) (KeyScanResult, error) {
+			seenRequest = request
+			for sector := 0; sector < mifare.Classic1KSectors; sector++ {
+				addRecoveryVerified(t, store, card, sector, nfc.KeyTypeA)
+			}
+			return KeyScanResult{Card: card}, nil
+		}},
+		reader: recoveryReaderStub{run: func(context.Context, DumpRequest) (DumpResult, error) {
+			return recoveryReadResult(t, card, mifare.Classic1KSectors), nil
+		}},
+	}
+	service.SetCloudKeys(NewCloudKeyService(lookup))
+
+	result, err := service.Run(context.Background(), KeyRecoveryRequest{
+		Card: card, Device: nfc.DeviceInfo{ConnString: "pn532_uart:/dev/test"}, Authorized: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("Run() error = %v", err)
+	}
+	if string(lookup.uid) != string(card.UID) {
+		t.Fatalf("lookup uid = %x; want %x", lookup.uid, card.UID)
+	}
+	if seenRequest.CloudKeys == nil {
+		t.Fatal("scan did not receive the cloud keys")
+	}
+	if seenRequest.CloudKeys.Len() != 2 {
+		t.Fatalf("cloud dictionary size = %d; want 2", seenRequest.CloudKeys.Len())
+	}
+	if seenRequest.CloudLimit != 2 {
+		t.Fatalf("cloud limit = %d; want 2 (exactly what the service returned)", seenRequest.CloudLimit)
+	}
+	if result.CloudAPIKeys != 2 {
+		t.Fatalf("result.CloudAPIKeys = %d; want 2", result.CloudAPIKeys)
+	}
+}
+
+func TestKeyRecoverySurvivesCloudFailure(t *testing.T) {
+	card := nfc.CardInfo{UID: []byte{1, 2, 3, 4}, ATQA: [2]byte{0, 4}, SAK: 0x08}
+	store := keys.NewStore()
+	lookup := &cloudLookupStub{err: errors.New("network down")}
+	scanned := false
+	service := &KeyRecoveryService{
+		keys: store,
+		scanner: recoveryScannerStub{run: func(_ context.Context, request KeyScanRequest, _ func(KeyScanProgress)) (KeyScanResult, error) {
+			if request.CloudKeys != nil {
+				t.Fatal("scan got cloud keys after a failed lookup")
+			}
+			scanned = true
+			return KeyScanResult{Card: card}, nil
+		}},
+		reader: recoveryReaderStub{run: func(context.Context, DumpRequest) (DumpResult, error) {
+			return recoveryReadResult(t, card, mifare.Classic1KSectors), nil
+		}},
+	}
+	service.SetCloudKeys(NewCloudKeyService(lookup))
+
+	result, err := service.Run(context.Background(), KeyRecoveryRequest{
+		Card: card, Device: nfc.DeviceInfo{ConnString: "pn532_uart:/dev/test"}, Authorized: true,
+	}, nil)
+	// The recovery still cannot finish here (no keys anywhere and no darkside in
+	// this harness), but it must fail at a later step, not because of the network.
+	if !scanned {
+		t.Fatal("the dictionary scan never ran after the cloud lookup failed")
+	}
+	if result.CloudAPIKeys != 0 {
+		t.Fatalf("result.CloudAPIKeys = %d; want 0", result.CloudAPIKeys)
+	}
+	if err == nil || result.FailedStep != 2 {
+		t.Fatalf("err = %v, failed step = %d; want the flow to reach step 2", err, result.FailedStep)
+	}
+}
+
+func TestNestedFeasibleVerdicts(t *testing.T) {
+	cases := []struct {
+		name   string
+		result attack.NonceProbeResult
+		want   bool
+	}{
+		{"no samples", attack.NonceProbeResult{}, true},
+		{"healthy", attack.NonceProbeResult{Attempts: 3, Samples: []attack.NonceSample{{Distance: 20}, {Distance: 32}}}, true},
+		{"too far", attack.NonceProbeResult{Attempts: 2, Samples: []attack.NonceSample{{Distance: 54341}}}, false},
+		{"static", attack.NonceProbeResult{Attempts: 3, Static: true, Samples: []attack.NonceSample{{Nonce: 7}, {Nonce: 7}}}, false},
+	}
+	for _, testCase := range cases {
+		if got := NestedFeasible(testCase.result); got != testCase.want {
+			t.Fatalf("%s: NestedFeasible = %v; want %v", testCase.name, got, testCase.want)
+		}
+	}
+}
