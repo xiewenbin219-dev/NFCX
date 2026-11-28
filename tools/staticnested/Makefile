@@ -55,6 +55,14 @@ verify: all
 	mfkeycheck mfkey32v2 ffffffffffff 52B0F519 5417D1F8 4D545EA7 E15AC8C2 A1BA88C6 DAC1A7F4 5AE5C37F; \
 	mfkeycheck mfkey64 ffffffffffff 9C599B32 82A4166C A1E458CE 6EEA41E0 5CADF439; \
 	echo "mfkey verify: 4 upstream vectors recovered the expected keys"
+	@set -eu; \
+	tmp="$$( mktemp -d )"; trap 'rm -rf "$$tmp"' EXIT; \
+	( cd "$$tmp" && "$(abspath $(OUT))/staticnested_1nt" a13e4902 15 d14191b3 2e9e49fc 1111 >/dev/null 2>&1 ); \
+	dic="$$tmp/keys_a13e4902_15_d14191b3.dic"; \
+	test -f "$$dic" || { echo "staticnested_1nt produced no dictionary" >&2; exit 1; }; \
+	count="$$( grep -c . "$$dic" )"; \
+	test "$$count" -gt 1000 || { echo "staticnested_1nt dictionary too small: $$count" >&2; exit 1; }; \
+	echo "staticnested_1nt verify: $$count candidate keys from the documented trace"
 
 install: all
 	@test -n "$(DEST)" || { echo "install requires DEST=<runtime dir>" >&2; exit 2; }
