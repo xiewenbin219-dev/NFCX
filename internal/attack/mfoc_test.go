@@ -99,3 +99,20 @@ func TestMFoCProgressParserAcceptsArbitraryChunks(t *testing.T) {
 		t.Fatalf("events = %+v", events)
 	}
 }
+
+// The nested pre-flight must stay short: upstream's 20 probes cost minutes on a
+// real reader before the attack even starts.
+func TestMFoCArgumentsKeepTheProbeCountShort(t *testing.T) {
+	args := mfocNestedArguments([]MFoCKnownKey{{Value: nfc.Key{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}}}, "/tmp/out.mfd")
+	joined := strings.Join(args, " ")
+	if !strings.Contains(joined, "-P 3") {
+		t.Fatalf("arguments lack a short probe count: %v", args)
+	}
+	if !strings.Contains(joined, "-O /tmp/out.mfd") {
+		t.Fatalf("arguments lack the output path: %v", args)
+	}
+	t.Setenv("NFCX_MFOC_PROBES", "5")
+	if got := strings.Join(mfocNestedArguments(nil, "/tmp/x.mfd"), " "); !strings.Contains(got, "-P 5") {
+		t.Fatalf("NFCX_MFOC_PROBES was ignored: %s", got)
+	}
+}

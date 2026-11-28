@@ -120,7 +120,7 @@ func (e *MFoCEngine) Run(ctx context.Context, request AttackRequest, emit func(A
 	}
 	process, runErr := e.runner.run(ctx, e.Name(), command{
 		Path: path,
-		Args: mfocArguments(e.invocation.KnownKeys, outputPath),
+		Args: mfocNestedArguments(e.invocation.KnownKeys, outputPath),
 		Dir:  request.WorkingDir,
 		Env:  environment,
 	}, stream.emit)
@@ -218,6 +218,30 @@ func validateMFoCInvocation(invocation MFoCInvocation) error {
 		}
 	}
 	return nil
+}
+
+// mfocProbes keeps mfoc's nested pre-flight short.
+//
+// Measured on a CH340 PN532: one distance probe costs ~15 s, and the upstream
+// default of 20 probes means 5 minutes of preamble before nested even starts.
+// Each probe already averages several nonce distances, so three are plenty for a
+// usable median; more only help when the first nested attempt fails.
+func mfocProbes() string {
+	if value := strings.TrimSpace(os.Getenv("NFCX_MFOC_PROBES")); value != "" {
+		if parsed, err := strconv.Atoi(value); err == nil && parsed > 0 && parsed <= 100 {
+			return strconv.Itoa(parsed)
+		}
+	}
+	return "3"
+}
+
+// mfocNestedArguments adds the probe budget that only plain mfoc understands.
+// mfoc-hardnested shares mfocArguments but has its own CLI, so it must not see -P.
+func mfocNestedArguments(known []MFoCKnownKey, outputPath string) []string {
+	base := mfocArguments(known, outputPath)
+	trimmed := base[:len(base)-2] // drop "-O", outputPath
+	trimmed = append(trimmed, "-P", mfocProbes())
+	return append(trimmed, "-O", outputPath)
 }
 
 func mfocArguments(known []MFoCKnownKey, outputPath string) []string {
