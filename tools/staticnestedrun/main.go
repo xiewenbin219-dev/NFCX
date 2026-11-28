@@ -94,6 +94,13 @@ func main() {
 	for index, pair := range result.Pairs {
 		fmt.Printf("pair %d: nt=%08x ks=%08x\n", index+1, pair.Nonce, pair.Keystream)
 	}
+	for probeIndex, probed := range result.Probes {
+		for sampleIndex, sample := range probed.Samples {
+			fmt.Printf("raw probe %d sample %d: plain=%08x enc=%08x parity=%v next=%08x ks=%08x\n",
+				probeIndex+1, sampleIndex+1, sample.Nonce, sample.EncryptedNonce,
+				sample.EncryptedParity, sample.Next, sample.Keystream)
+		}
+	}
 	fmt.Printf("candidates=%d verified=%d\n", len(result.Candidates), len(result.Verified))
 	for _, key := range result.Verified {
 		fmt.Printf("  sector %02d Key %s = %s\n", *sector, *keyTypeArg, describe(key))

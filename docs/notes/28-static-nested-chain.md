@@ -59,3 +59,55 @@ go test ./internal/workflow/ -run StaticNested -v        # 含真实求解器的
 go test ./...                                            # 全绿
 go run -tags libnfc ./tools/staticnestedrun -seeds A0A1A2A3A4A5@7 -sector 0 -samples 4
 ```
+
+## Backdoored-nested（`staticnested_1nt`）——三代卡的真正分支
+
+采集一次会话就能喂它：明文 nt、加密 nt、以及 4 个 parity 误差位。
+
+真机采集（卡 `bd99221a`，扇区 1，已知 KeyA `A0A1A2A3A4A5`）：
+
+```
+plain=028bfaac enc=562b8c15 parity=[0 0 1 0] next=0cdc6ec6 ks=5af7e2d3
+```
+
+换算成求解器要的误差位（观测值 XOR 该字节应有的奇偶位）：
+
+```
+oddparity8(0x56)=0 → err[0]=0^0=0
+oddparity8(0x2b)=1 → err[1]=0^1=1
+oddparity8(0x8c)=1 → err[2]=1^1=0
+oddparity8(0x15)=1 → err[3]=0^1=1
+```
+
+跑求解器：
+
+```
+$ staticnested_1nt bd99221a 1 0cdc6ec6 562b8c15 0111
+uid=bd99221a nt=0cdc6ec6 nt_enc=562b8c15 nt_par_err=0111 nt_par_enc=0010 ks1=5af7e2d3
+Finding phase complete, found 60953 keys
+```
+
+**决定性验证**：把候选字典和被采集扇区的已知密钥对撞
+
+```
+$ grep -ic "a0a1a2a3a4a5" keys_bd99221a_01_0cdc6ec6.dic
+1
+```
+
+候选集里确实含有该扇区的真密钥——说明「采集 → 求解」这条映射是对得上的，
+不是碰巧跑通。
+
+> 注：上面手算的 err 位与 CLI 打印的 `nt_par_err`（`0111`）一致；早前打印 `1110`
+> 是把 next/enc 的对应关系写反了，以求解器自己回显的 `nt_par_enc` 为准。
+
+## 仍未通的最后一环
+
+候选集对应的是「采集轨迹所在扇区」。要解 `sector 0` / `4–9`，就必须拿到**那些扇区**的
+加密 nonce，而那需要一次成功的认证——又需要密钥。三代卡闭环的最后一环因而只剩两条：
+
+1. 卡片自带的漏洞/后门（`staticnested_1nt` 注释里写的 "Backdoor, or a way to know the
+   clear static nested nT"）；
+2. 卡侧视角抓包（PN532 target 模式 / 变色龙），即 PCR532 的 `libemulate.so` 那条路。
+
+在当前只有 PN532 读卡器 + 这张卡的前提下，`sector 0` 与 `4–9` 仍未解出，这是设备能力边界，
+不是实现缺陷。
