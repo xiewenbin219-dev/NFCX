@@ -87,3 +87,27 @@ func TestMfkey32RecoversUpstreamVectors(t *testing.T) {
 		})
 	}
 }
+
+// mfkey64 recovers the key from a single complete authentication exchange,
+// which is exactly what card emulation captures from a real reader.
+func TestMfkey64RecoversUpstreamVector(t *testing.T) {
+	trace, err := attack.ParseMfkey32Input("9C599B32 82A4166C A1E458CE 6EEA41E0 5CADF439")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if trace.Variant != attack.Mfkey64 || trace.AT != 0x5CADF439 {
+		t.Fatalf("parsed trace = %+v", trace)
+	}
+	if _, pathErr := attack.Mfkey32Path(nil, attack.Mfkey64); pathErr != nil {
+		t.Skipf("mfkey64 is not built on this platform: %v", pathErr)
+	}
+	engine := attack.NewMfkey32Engine(nil, trace)
+	result, err := engine.Run(context.Background(), attack.AttackRequest{Timeout: 60e9}, nil)
+	if err != nil {
+		t.Fatalf("solver failed: %v (stderr=%s)", err, result.Stderr)
+	}
+	want := nfc.Key{0xff, 0xff, 0xff, 0xff, 0xff, 0xff}
+	if len(result.Keys) != 1 || result.Keys[0] != want {
+		t.Fatalf("recovered %X, want %X", result.Keys, want)
+	}
+}

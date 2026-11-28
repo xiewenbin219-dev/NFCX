@@ -31,6 +31,9 @@ var (
 	mfkey32v2Executable = runtimebundle.Executable{
 		ID: "mfkey32v2", FileName: "mfkey32v2", WindowsFileName: "mfkey32v2.exe",
 	}
+	mfkey64Executable = runtimebundle.Executable{
+		ID: "mfkey64", FileName: "mfkey64", WindowsFileName: "mfkey64.exe",
+	}
 	mfkey32FoundRE = regexp.MustCompile(`Found Key:\s*\[\s*([0-9a-fA-F]{12})\s*\]`)
 )
 
@@ -45,6 +48,9 @@ const (
 	Mfkey32Classic Mfkey32Variant = "mfkey32"
 	// Mfkey32Moebius takes uid nt0 nr0 ar0 nt1 nr1 ar1.
 	Mfkey32Moebius Mfkey32Variant = "mfkey32v2"
+	// Mfkey64 takes uid nt nr ar at: the complete encrypted authentication
+	// exchange, which is what card emulation captures from a real reader.
+	Mfkey64 Mfkey32Variant = "mfkey64"
 )
 
 // Mfkey32Trace is one reader-authentication capture.
@@ -57,6 +63,8 @@ type Mfkey32Trace struct {
 	NT1 uint32
 	NR1 uint32
 	AR1 uint32
+	// AT is the encrypted tag answer used by mfkey64 only.
+	AT uint32
 
 	Variant Mfkey32Variant
 }
@@ -87,17 +95,25 @@ func NewMfkey32Engine(locator *runtimebundle.Locator, trace Mfkey32Trace) *Mfkey
 func (e *Mfkey32Engine) Name() string { return string(e.variant()) }
 
 func (e *Mfkey32Engine) variant() Mfkey32Variant {
-	if e.invocation.Variant == Mfkey32Moebius {
+	switch e.invocation.Variant {
+	case Mfkey32Moebius:
 		return Mfkey32Moebius
+	case Mfkey64:
+		return Mfkey64
+	default:
+		return Mfkey32Classic
 	}
-	return Mfkey32Classic
 }
 
 func (e *Mfkey32Engine) executable() runtimebundle.Executable {
-	if e.variant() == Mfkey32Moebius {
+	switch e.variant() {
+	case Mfkey32Moebius:
 		return mfkey32v2Executable
+	case Mfkey64:
+		return mfkey64Executable
+	default:
+		return mfkey32Executable
 	}
-	return mfkey32Executable
 }
 
 // Mfkey32Path resolves a solver binary for diagnostics and tests. The
@@ -106,9 +122,13 @@ func (e *Mfkey32Engine) executable() runtimebundle.Executable {
 func Mfkey32Path(locator *runtimebundle.Locator, variant Mfkey32Variant) (string, error) {
 	name := "mfkey32"
 	override := "NFCX_MFKEY32_BIN"
-	if variant == Mfkey32Moebius {
+	switch variant {
+	case Mfkey32Moebius:
 		name = "mfkey32v2"
 		override = "NFCX_MFKEY32V2_BIN"
+	case Mfkey64:
+		name = "mfkey64"
+		override = "NFCX_MFKEY64_BIN"
 	}
 	if value := strings.TrimSpace(os.Getenv(override)); value != "" {
 		if _, err := os.Stat(value); err != nil {
@@ -117,8 +137,11 @@ func Mfkey32Path(locator *runtimebundle.Locator, variant Mfkey32Variant) (string
 		return value, nil
 	}
 	executable := mfkey32Executable
-	if variant == Mfkey32Moebius {
+	switch variant {
+	case Mfkey32Moebius:
 		executable = mfkey32v2Executable
+	case Mfkey64:
+		executable = mfkey64Executable
 	}
 	if locator != nil {
 		if path, err := locator.Resolve(executable); err == nil {
@@ -167,6 +190,9 @@ func (e *Mfkey32Engine) Arguments() ([]string, error) {
 			classic[0], classic[1], classic[2], classic[3],
 			fmt.Sprintf("%08x", trace.NT1), classic[4], classic[5],
 		}, nil
+	}
+	if e.variant() == Mfkey64 {
+		return []string{classic[0], classic[1], classic[2], classic[3], fmt.Sprintf("%08x", trace.AT)}, nil
 	}
 	return classic, nil
 }
@@ -265,6 +291,11 @@ func ParseMfkey32Input(input string) (Mfkey32Trace, error) {
 			NT1: words[1], NR1: words[4], AR1: words[5],
 			Variant: Mfkey32Classic,
 		}, nil
+	case 5:
+		return Mfkey32Trace{
+			UID: words[0], NT0: words[1], NR0: words[2], AR0: words[3], AT: words[4],
+			Variant: Mfkey64,
+		}, nil
 	case 7:
 		return Mfkey32Trace{
 			UID: words[0], NT0: words[1], NR0: words[2], AR0: words[3],
@@ -272,13 +303,13 @@ func ParseMfkey32Input(input string) (Mfkey32Trace, error) {
 			Variant: Mfkey32Moebius,
 		}, nil
 	default:
-		return Mfkey32Trace{}, fmt.Errorf("%w: expected 6 or 7 hex words, got %d", ErrMfkey32Input, len(words))
+		return Mfkey32Trace{}, fmt.Errorf("%w: expected 5 (mfkey64), 6 (mfkey32) or 7 (mfkey32v2) hex words, got %d", ErrMfkey32Input, len(words))
 	}
 }
 
 func recognisedMfkeyField(name string) bool {
 	switch name {
-	case "uid", "nt", "nt0", "nt1", "nr", "nr0", "nr1", "ar", "ar0", "ar1":
+	case "uid", "nt", "nt0", "nt1", "nr", "nr0", "nr1", "ar", "ar0", "ar1", "at":
 		return true
 	default:
 		return false

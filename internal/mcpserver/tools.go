@@ -71,7 +71,7 @@ func toolDefinitions() []map[string]any {
 		},
 		{
 			"name":        "nfcx_mfkey32",
-			"description": "用读卡器侧认证采样离线反推密钥（6 段=mfkey32，7 段=mfkey32v2），有卡时自动验证后入库。",
+			"description": "用认证采样离线反推密钥（5 段=mfkey64，6 段=mfkey32，7 段=mfkey32v2），有卡时自动验证后入库。",
 			"inputSchema": object(map[string]any{
 				"trace":      map[string]any{"type": "string", "description": "如 uid nt nr0 ar0 nr1 ar1 或 7 段形式"},
 				"sector":     map[string]any{"type": "integer"},

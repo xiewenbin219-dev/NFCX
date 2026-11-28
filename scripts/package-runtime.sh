@@ -137,7 +137,7 @@ esac
 
 # Static-nested solvers are portable C and belong to every platform's runtime.
 # They are optional for older runtime trees, so a missing binary is not fatal.
-for tool in staticnested_2nt staticnested_1nt staticnested_0nt mfkey32 mfkey32v2; do
+for tool in staticnested_2nt staticnested_1nt staticnested_0nt mfkey32 mfkey32v2 mfkey64; do
   if [[ -x "$SOURCE/$tool$EXE_SUFFIX" ]]; then
     install -m 0755 "$SOURCE/$tool$EXE_SUFFIX" "$DESTINATION/$tool$EXE_SUFFIX"
   fi
