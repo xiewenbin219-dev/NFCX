@@ -72,3 +72,33 @@ unzip -q update.zip -d /home/xwb/nfcx/upd/x
 strings -n 5 nfc-bin/mfocx64.exe | grep -E "0\.10\.[0-9]|\.pdb"   # 0.10.9 / mfoc-hardnested
 strings -n 5 nfc-bin/mfoc.exe    | grep -E "\.pdb"                # mfoc-master
 ```
+
+## 补充：`mfocx64.exe` 反编译与逐项对照
+
+Ghidra x86-64 全量反编译：**397 个函数**，产物 `/home/xwb/nfcx/win/decomp/mfocx64.exe.c`（720 KB）。
+
+选项表与我们 runtime 里的 `mfoc-hardnested 0.10.9` **完全一致**：
+
+| 选项 | 我们 | Windows |
+|---|---|---|
+| `-C` 跳过默认键测试 | ✔ | ✔ |
+| `-F` 强制提取 | ✔ | ✔ |
+| `-P/-T` 探针数与容差 | ✔ | ✔ |
+| `-O` 输出 | ✔ | ✔ |
+| `-Z` 降内存 | ✔ | ✔ |
+
+**没有私有开关，没有额外能力**——它是同一个上游版本的另一份构建。
+
+## `nfc-data/tmp/trace*.txt` 是什么
+
+是 libnfc/nfc-tools 官方 mfkey64 的测试向量（PM3 trace 格式，`!` 标记错误 parity）：
+
+```
++ 923318:  4 :     60  00  f5  7b          ← auth
++    112:  4 : TAG 82  a4  16  6c          ← Nt
++   6985:  8 :     a1  e4! 58  ce! 6e  ea! 41  e0!
++     64:  4 : TAG 5c! ad  f4  39!          ← At
+```
+
+即 `mfkey64 ffffffffffff 9C599B32 82A4166C A1E458CE 6EEA41E0 5CADF439`
+——正是我们 `make verify` 里那条向量。没有新数据。
