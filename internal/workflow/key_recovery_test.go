@@ -308,3 +308,53 @@ func recoveryReadResult(t *testing.T, card nfc.CardInfo, readableSectors int) Du
 	}
 	return DumpResult{Card: card, Dump: image}
 }
+
+// A card whose nonces jump far beyond mfoc's search window must not be treated
+// as an attack failure: the watchdog aborts Nested and the flow falls through to
+// Hardnested with the seed key it already has.
+func TestKeyRecoveryAbandonsNestedWhenNonceDistanceIsUnusable(t *testing.T) {
+	card := nfc.CardInfo{UID: []byte{1, 2, 3, 4}, ATQA: [2]byte{0, 4}, SAK: 0x08}
+	store := keys.NewStore()
+	hardnestedCalled := false
+	service := &KeyRecoveryService{
+		keys: store,
+		scanner: recoveryScannerStub{run: func(_ context.Context, _ KeyScanRequest, _ func(KeyScanProgress)) (KeyScanResult, error) {
+			addRecoveryVerified(t, store, card, 1, nfc.KeyTypeA)
+			return KeyScanResult{Card: card}, nil
+		}},
+		mfcuk: recoveryMFCUKStub{run: func(context.Context, MFCUKPipelineRequest, func(attack.AttackEvent)) (MFCUKPipelineResult, error) {
+			return MFCUKPipelineResult{}, nil
+		}},
+		mfoc: recoveryMFoCStub{run: func(ctx context.Context, _ MFoCRequest, emit func(attack.AttackEvent)) (MFoCResult, error) {
+			emit(attack.AttackEvent{Engine: "mfoc", State: attack.StateRunning,
+				Data: "Sector: 0, type A, probe 0, distance 65439 .....\nSector: 0, type A, probe 1, distance 65439 .....\n"})
+			<-ctx.Done()
+			return MFoCResult{}, ctx.Err()
+		}},
+		hardnested: recoveryHardnestedStub{run: func(_ context.Context, _ HardnestedRequest, _ func(attack.AttackEvent)) (HardnestedResult, error) {
+			hardnestedCalled = true
+			for sector := 0; sector < 16; sector++ {
+				addRecoveryVerified(t, store, card, sector, nfc.KeyTypeA)
+			}
+			return HardnestedResult{}, nil
+		}},
+		reader: recoveryReaderStub{run: func(context.Context, DumpRequest) (DumpResult, error) {
+			return recoveryReadResult(t, card, 16), nil
+		}},
+	}
+	result, err := service.Run(context.Background(), KeyRecoveryRequest{
+		Card: card, Device: nfc.DeviceInfo{ConnString: "pn532_uart:/dev/test"}, Authorized: true,
+	}, nil)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if !hardnestedCalled {
+		t.Fatal("Hardnested must take over after the nested watchdog fires")
+	}
+	if result.Steps[2].Status != KeyRecoverySkipped {
+		t.Fatalf("step 3 status = %s, want skipped", result.Steps[2].Status)
+	}
+	if result.FailedStep != 0 {
+		t.Fatalf("run reported a failed step: %d (%s)", result.FailedStep, result.FailedStage)
+	}
+}

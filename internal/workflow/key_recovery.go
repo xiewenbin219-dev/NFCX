@@ -216,11 +216,23 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 			nestedTimeout = defaultRecoveryNestedTimeout
 		}
 		updateRecoveryStep(&result, emitter, 2, KeyRecoveryRunning, 0, true, fmt.Sprintf("第 2/5 步：Darkside 正在获取第一把密钥，最长运行 %s", darksideTimeout))
-		result.MFCUK, err = s.mfcuk.Run(ctx, MFCUKPipelineRequest{
+		pipelineCtx, cancelPipeline := context.WithCancel(ctx)
+		defer cancelPipeline()
+		pipelineTracker := NewNonceDistanceTracker(0, 0)
+		pipelineDistanceTrip := false
+		result.MFCUK, err = s.mfcuk.Run(pipelineCtx, MFCUKPipelineRequest{
 			TaskID: request.TaskID + "-darkside", Card: request.Card, Device: request.Device, Authorized: true,
 			Timeout: darksideTimeout + nestedTimeout + 5*time.Minute, MFCUKTimeout: darksideTimeout,
 			MFoCTimeout: nestedTimeout, TemporaryPolicy: request.TemporaryPolicy,
 		}, func(event attack.AttackEvent) {
+			if !pipelineDistanceTrip && event.Engine == "mfoc" && pipelineTracker.Observe(event.Data) {
+				pipelineDistanceTrip = true
+				emitter(KeyRecoveryEvent{
+					Step: 3, Stage: KeyRecoveryNested, Status: KeyRecoveryRunning,
+					Message: "第 3/5 步：" + pipelineTracker.Reason(),
+				})
+				cancelPipeline()
+			}
 			step, stage := 2, KeyRecoveryDarkside
 			if event.Engine == "mfoc" || event.State == attack.StateMFoCStage {
 				step, stage = 3, KeyRecoveryNested
@@ -235,6 +247,11 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		refreshRecoveryCoverage(&result, s.keys, layout)
 		if result.CoveredSectors == 0 {
 			return failAndEmitKeyRecovery(result, emitter, 2, KeyRecoveryDarkside, errOr(err, errors.New("Darkside 未能获得通过 libnfc 验证的种子密钥")))
+		}
+		if pipelineDistanceTrip && result.CoveredSectors > 0 {
+			// The watchdog stopped mfoc because the card cannot be nested; the
+			// seed key from Darkside stands, so let Hardnested take over.
+			err = nil
 		}
 		if err != nil && isRecoveryCancellation(err) {
 			step, stage := 2, KeyRecoveryDarkside
@@ -265,14 +282,28 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 				nestedTimeout = defaultRecoveryNestedTimeout
 			}
 			updateRecoveryStep(&result, emitter, 3, KeyRecoveryRunning, 0, true, fmt.Sprintf("第 3/5 步：Nested 正在恢复剩余密钥，最长运行 %s", nestedTimeout))
-			result.MFoC, nestedErr = s.mfoc.Run(ctx, MFoCRequest{
+			nestedCtx, cancelNested := context.WithCancel(ctx)
+			defer cancelNested()
+			nestedTracker := NewNonceDistanceTracker(0, 0)
+			nestedDistanceTrip := false
+			result.MFoC, nestedErr = s.mfoc.Run(nestedCtx, MFoCRequest{
 				TaskID: request.TaskID + "-nested", Card: request.Card, Device: request.Device, Authorized: true,
 				Timeout: nestedTimeout, TemporaryPolicy: request.TemporaryPolicy,
 			}, func(event attack.AttackEvent) {
+				if !nestedDistanceTrip && nestedTracker.Observe(event.Data) {
+					nestedDistanceTrip = true
+					emitter(KeyRecoveryEvent{Step: 3, Stage: KeyRecoveryNested, Status: KeyRecoveryRunning, Message: "第 3/5 步：" + nestedTracker.Reason()})
+					cancelNested()
+				}
 				copy := event
 				emitter(KeyRecoveryEvent{Step: 3, Stage: KeyRecoveryNested, Status: KeyRecoveryRunning, Indeterminate: true, Message: "第 3/5 步：" + event.Message, Attack: &copy})
 			})
-			if nestedErr != nil {
+			if nestedDistanceTrip {
+				// Not a failure: the card simply cannot be nested, so the flow
+				// must fall through to Hardnested with the keys it already has.
+				nestedErr = nil
+				updateRecoveryStep(&result, emitter, 3, KeyRecoverySkipped, 60, false, "第 3/5 步跳过："+nestedTracker.Reason())
+			} else if nestedErr != nil {
 				if isRecoveryCancellation(nestedErr) {
 					return failAndEmitKeyRecovery(result, emitter, 3, KeyRecoveryNested, nestedErr)
 				}
