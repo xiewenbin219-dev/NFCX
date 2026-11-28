@@ -807,6 +807,102 @@ int nfcx_reader_write_manufacturer_block(
   return NFCX_OK;
 }
 
+// nfcx_target_init puts the reader into target (card emulation) mode with the
+// given ISO14443-A UID. It blocks until a reader selects us or the timeout ends.
+int nfcx_target_init(nfcx_handle *handle, const uint8_t *uid, size_t uid_length,
+                     int timeout_ms, char *detail, size_t detail_capacity,
+                     size_t *detail_length) {
+  if (handle == NULL || handle->device == NULL) {
+    set_detail("reader is not open", detail, detail_capacity, detail_length);
+    return NFCX_ERR_NOT_OPEN;
+  }
+  if (uid == NULL || uid_length < 4 || uid_length > 10) {
+    set_detail("target mode needs a 4, 7 or 10 byte UID", detail, detail_capacity,
+               detail_length);
+    return NFCX_ERR_INVALID_ARGUMENT;
+  }
+
+  // Whatever dialogue ran before, target mode starts from library defaults.
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, true);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_PARITY, true);
+  nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, true);
+
+  nfc_target target;
+  memset(&target, 0, sizeof(target));
+  target.nti.nai.abtUid[0] = uid[0];
+  target.nti.nai.szUidLen = (int)uid_length;
+  memcpy(target.nti.nai.abtUid, uid, uid_length);
+  target.nti.nai.abtAtqa[0] = 0x00;
+  target.nti.nai.abtAtqa[1] = 0x04;
+  target.nti.nai.btSak = 0x08;
+  target.nti.nai.szAtsLen = 0;
+
+  uint8_t rx[264];
+  int result = nfc_target_init(handle->device, &target, rx, sizeof(rx), timeout_ms);
+  if (result < 0) {
+    if (result == NFC_ETIMEOUT) {
+      // Emulation was active for the whole window but nobody selected us.
+      set_detail("no reader selected the emulated card before the timeout", detail,
+                 detail_capacity, detail_length);
+      return NFCX_ERR_TIMEOUT;
+    }
+    char message[256];
+    snprintf(message, sizeof(message), "target init returned %d (%s)", result,
+             nfc_strerror(handle->device));
+    set_detail(message, detail, detail_capacity, detail_length);
+    return NFCX_ERR_IO;
+  }
+  set_detail(NULL, detail, detail_capacity, detail_length);
+  return NFCX_OK;
+}
+
+// nfcx_target_send writes one frame from the emulated card to the reader.
+int nfcx_target_send(nfcx_handle *handle, const uint8_t *tx, size_t tx_length,
+                     int timeout_ms, char *detail, size_t detail_capacity,
+                     size_t *detail_length) {
+  if (handle == NULL || handle->device == NULL) {
+    set_detail("reader is not open", detail, detail_capacity, detail_length);
+    return NFCX_ERR_NOT_OPEN;
+  }
+  if (tx == NULL || tx_length == 0) {
+    set_detail("target frame is empty", detail, detail_capacity, detail_length);
+    return NFCX_ERR_INVALID_ARGUMENT;
+  }
+  int result = nfc_target_send_bytes(handle->device, tx, tx_length, timeout_ms);
+  if (result < 0) {
+    return classify_command_failure(handle, result, NFCX_ERR_IO, detail,
+                                    detail_capacity, detail_length);
+  }
+  set_detail(NULL, detail, detail_capacity, detail_length);
+  return NFCX_OK;
+}
+
+// nfcx_target_receive reads one frame the reader sends to the emulated card.
+int nfcx_target_receive(nfcx_handle *handle, uint8_t *rx, size_t rx_capacity,
+                        int timeout_ms, size_t *rx_length, char *detail,
+                        size_t detail_capacity, size_t *detail_length) {
+  if (rx_length != NULL) {
+    *rx_length = 0;
+  }
+  if (handle == NULL || handle->device == NULL) {
+    set_detail("reader is not open", detail, detail_capacity, detail_length);
+    return NFCX_ERR_NOT_OPEN;
+  }
+  if (rx == NULL || rx_length == NULL || rx_capacity == 0) {
+    set_detail("invalid target receive buffer", detail, detail_capacity,
+               detail_length);
+    return NFCX_ERR_INVALID_ARGUMENT;
+  }
+  int result = nfc_target_receive_bytes(handle->device, rx, rx_capacity, timeout_ms);
+  if (result < 0) {
+    return classify_command_failure(handle, result, NFCX_ERR_TIMEOUT, detail,
+                                    detail_capacity, detail_length);
+  }
+  *rx_length = (size_t)result;
+  set_detail(NULL, detail, detail_capacity, detail_length);
+  return NFCX_OK;
+}
+
 int nfcx_smoke(char *detail, size_t detail_capacity, size_t *detail_length) {
   nfc_context *context = NULL;
   nfc_init(&context);

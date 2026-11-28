@@ -385,3 +385,73 @@ func (cgoNative) transceiveBits(handle nativeHandle, frame nfc.BitFrame, timeout
 	}
 	return nfc.BitFrame{Data: output[:byteCount], Parity: outputParity[:byteCount]}, result
 }
+
+// targetInit puts the device into ISO14443-A target (card emulation) mode.
+func (cgoNative) targetInit(handle nativeHandle, uid []byte, timeoutMilliseconds int) nativeResult {
+	native, result := cgoHandleFrom(handle)
+	if result.code != nativeOK {
+		return result
+	}
+	if len(uid) < 4 || len(uid) > 10 {
+		return nativeResult{code: nativeInvalidArgument, detail: "target mode needs a 4, 7 or 10 byte UID"}
+	}
+	return callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
+		return C.nfcx_target_init(
+			native.ptr,
+			(*C.uint8_t)(unsafe.Pointer(&uid[0])),
+			C.size_t(len(uid)),
+			C.int(timeoutMilliseconds),
+			detail,
+			capacity,
+			length,
+		)
+	})
+}
+
+// targetSend writes one frame as the emulated card.
+func (cgoNative) targetSend(handle nativeHandle, data []byte, timeoutMilliseconds int) nativeResult {
+	native, result := cgoHandleFrom(handle)
+	if result.code != nativeOK {
+		return result
+	}
+	if len(data) == 0 {
+		return nativeResult{code: nativeInvalidArgument, detail: "target frame is empty"}
+	}
+	return callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
+		return C.nfcx_target_send(
+			native.ptr,
+			(*C.uint8_t)(unsafe.Pointer(&data[0])),
+			C.size_t(len(data)),
+			C.int(timeoutMilliseconds),
+			detail,
+			capacity,
+			length,
+		)
+	})
+}
+
+// targetReceive reads one frame the reader sent to the emulated card.
+func (cgoNative) targetReceive(handle nativeHandle, timeoutMilliseconds int) ([]byte, nativeResult) {
+	native, result := cgoHandleFrom(handle)
+	if result.code != nativeOK {
+		return nil, result
+	}
+	output := make([]byte, 264)
+	var outputLength C.size_t
+	result = callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
+		return C.nfcx_target_receive(
+			native.ptr,
+			(*C.uint8_t)(unsafe.Pointer(&output[0])),
+			C.size_t(len(output)),
+			C.int(timeoutMilliseconds),
+			&outputLength,
+			detail,
+			capacity,
+			length,
+		)
+	})
+	if result.code != nativeOK {
+		return nil, result
+	}
+	return output[:int(outputLength)], result
+}

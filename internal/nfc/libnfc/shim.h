@@ -146,3 +146,18 @@ int nfcx_smoke(char *detail, size_t detail_capacity, size_t *detail_length);
 void nfcx_get_resource_count(nfcx_resource_count *output);
 
 #endif
+
+// Target (card-emulation) mode. PCR532 emulates a card so a real reader will
+// authenticate against it; that is the only way to observe a reader's keystream
+// and recover keys for a system you cannot read directly.
+int nfcx_target_init(nfcx_handle *handle, const uint8_t *uid, size_t uid_length,
+                     int timeout_ms, char *detail, size_t detail_capacity,
+                     size_t *detail_length);
+
+int nfcx_target_send(nfcx_handle *handle, const uint8_t *tx, size_t tx_length,
+                     int timeout_ms, char *detail, size_t detail_capacity,
+                     size_t *detail_length);
+
+int nfcx_target_receive(nfcx_handle *handle, uint8_t *rx, size_t rx_capacity,
+                        int timeout_ms, size_t *rx_length, char *detail,
+                        size_t detail_capacity, size_t *detail_length);

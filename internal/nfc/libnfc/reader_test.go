@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/BennyThink/NFCX/internal/nfc"
 )
@@ -43,6 +44,12 @@ type fakeNative struct {
 	rawSent                 []byte
 	rawResponse             []byte
 	rawResult               nativeResult
+	targetUID               []byte
+	targetSent              [][]byte
+	targetQueue             [][]byte
+	targetInitResult        nativeResult
+	targetSendResult        nativeResult
+	targetReceiveResult     nativeResult
 	bitSent                 nfc.BitFrame
 	bitResponse             nfc.BitFrame
 	bitResult               nativeResult
@@ -158,6 +165,31 @@ func (f *fakeNative) writeBlock(_ nativeHandle, block byte, data [nfc.BlockSize]
 		return nativeResult{code: nativeNotAuthenticated}
 	}
 	return f.writeResult
+}
+
+func (f *fakeNative) targetInit(_ nativeHandle, uid []byte, _ int) nativeResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.targetUID = append([]byte(nil), uid...)
+	return f.targetInitResult
+}
+
+func (f *fakeNative) targetSend(_ nativeHandle, data []byte, _ int) nativeResult {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.targetSent = append(f.targetSent, append([]byte(nil), data...))
+	return f.targetSendResult
+}
+
+func (f *fakeNative) targetReceive(_ nativeHandle, _ int) ([]byte, nativeResult) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if len(f.targetQueue) == 0 {
+		return nil, f.targetReceiveResult
+	}
+	next := f.targetQueue[0]
+	f.targetQueue = f.targetQueue[1:]
+	return next, f.targetReceiveResult
 }
 
 func (f *fakeNative) transceiveRaw(_ nativeHandle, data []byte, _ int) ([]byte, nativeResult) {
@@ -610,5 +642,38 @@ func TestReaderTransceiveBitsKeepsCallerParity(t *testing.T) {
 	}
 	if !bytes.Equal(native.bitSent.Data, frame.Data) {
 		t.Fatalf("data mutated to %x; want %x", native.bitSent.Data, frame.Data)
+	}
+}
+
+func TestReaderTargetModeDrivesTheEmulatedCard(t *testing.T) {
+	native := &fakeNative{
+		card:        nfc.CardInfo{UID: []byte{0x60, 0x8a, 0xc3, 0xa1}},
+		targetQueue: [][]byte{{0x60, 0x07, 0x4a, 0x0f}, {0x11, 0x22, 0x33, 0x44, 0xaa, 0xbb, 0xcc, 0xdd}},
+	}
+	reader := (&Backend{native: native}).NewReader()
+	if err := reader.Open(context.Background(), "mock:test"); err != nil {
+		t.Fatal(err)
+	}
+	defer reader.Close()
+
+	uid := []byte{0x60, 0x8a, 0xc3, 0xa1}
+	if err := reader.TargetInit(context.Background(), uid, time.Second); err != nil {
+		t.Fatalf("TargetInit() error = %v", err)
+	}
+	if !bytes.Equal(native.targetUID, uid) {
+		t.Fatalf("target uid = %x; want %x", native.targetUID, uid)
+	}
+	command, err := reader.TargetReceive(context.Background(), time.Second)
+	if err != nil {
+		t.Fatalf("TargetReceive() error = %v", err)
+	}
+	if len(command) != 4 || command[0] != 0x60 {
+		t.Fatalf("command = %x; want an authentication command", command)
+	}
+	if err := reader.TargetSend(context.Background(), []byte{0xde, 0xad, 0xbe, 0xef}, time.Second); err != nil {
+		t.Fatalf("TargetSend() error = %v", err)
+	}
+	if len(native.targetSent) != 1 || !bytes.Equal(native.targetSent[0], []byte{0xde, 0xad, 0xbe, 0xef}) {
+		t.Fatalf("sent frames = %x", native.targetSent)
 	}
 }

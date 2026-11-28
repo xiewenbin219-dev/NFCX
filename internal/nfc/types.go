@@ -1,6 +1,9 @@
 package nfc
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 const (
 	KeySize      = 6
@@ -112,6 +115,20 @@ type RawTransceiver interface {
 	// TransceiveBits sends a frame with caller-supplied parity and returns the
 	// response frame with the card's parity.
 	TransceiveBits(ctx context.Context, frame BitFrame) (BitFrame, error)
+}
+
+// TargetCard is an optional Reader capability that turns the reader into an
+// emulated ISO14443-A card. It exists because a reader-side view can never show a
+// keystream for a key it does not hold: only the card side sees the reader's
+// encrypted nonce. PCR532 emulates a card for exactly this reason.
+type TargetCard interface {
+	// TargetInit puts the device into target mode with the given UID and waits
+	// for a reader to select it.
+	TargetInit(ctx context.Context, uid []byte, timeout time.Duration) error
+	// TargetReceive reads one frame the reader sent.
+	TargetReceive(ctx context.Context, timeout time.Duration) ([]byte, error)
+	// TargetSend writes one frame as the emulated card.
+	TargetSend(ctx context.Context, data []byte, timeout time.Duration) error
 }
 
 // DeviceDescriber is an optional Reader capability used after Open when a

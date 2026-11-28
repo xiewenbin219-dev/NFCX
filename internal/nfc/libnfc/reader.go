@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/BennyThink/NFCX/internal/mifare"
 	"github.com/BennyThink/NFCX/internal/nfc"
@@ -494,4 +495,42 @@ func (r *Reader) TransceiveBits(ctx context.Context, frame nfc.BitFrame) (nfc.Bi
 		return nfc.BitFrame{}, err
 	}
 	return response, nil
+}
+
+// TargetInit puts the reader into ISO14443-A target mode with the given UID, so a
+// real reader can select and authenticate against it. The local card view is
+// cleared: after this call the device is no longer an initiator.
+func (r *Reader) TargetInit(ctx context.Context, uid []byte, timeout time.Duration) error {
+	handle, finish, err := r.beginOperation(ctx, "target init")
+	if err != nil {
+		return err
+	}
+	defer finish()
+	result := r.native.targetInit(handle, uid, int(timeout/time.Millisecond))
+	return operationError(ctx, "target init", result)
+}
+
+// TargetReceive reads one frame the reader sent to the emulated card.
+func (r *Reader) TargetReceive(ctx context.Context, timeout time.Duration) ([]byte, error) {
+	handle, finish, err := r.beginOperation(ctx, "target receive")
+	if err != nil {
+		return nil, err
+	}
+	defer finish()
+	data, result := r.native.targetReceive(handle, int(timeout/time.Millisecond))
+	if err := operationError(ctx, "target receive", result); err != nil {
+		return nil, err
+	}
+	return data, nil
+}
+
+// TargetSend writes one frame as the emulated card.
+func (r *Reader) TargetSend(ctx context.Context, data []byte, timeout time.Duration) error {
+	handle, finish, err := r.beginOperation(ctx, "target send")
+	if err != nil {
+		return err
+	}
+	defer finish()
+	result := r.native.targetSend(handle, data, int(timeout/time.Millisecond))
+	return operationError(ctx, "target send", result)
 }
