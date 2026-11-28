@@ -469,11 +469,10 @@ func (r *Reader) TransceiveRaw(ctx context.Context, data []byte) ([]byte, error)
 		r.invalidateSelectedCardOn(err)
 		return nil, err
 	}
-	// A raw exchange steps the Crypto1 state machine out of sync with any
-	// registration the reader believes it has.
-	r.stateMu.Lock()
-	r.card = nil
-	r.stateMu.Unlock()
+	// The card stays physically selected: a raw dialogue is a multi-frame
+	// conversation and re-selecting between frames would change the nonces it is
+	// trying to observe. Authentication state lives in the native handle, so
+	// ReadBlock still refuses to run until Authenticate is called again.
 	return response, nil
 }
 
@@ -494,8 +493,5 @@ func (r *Reader) TransceiveBits(ctx context.Context, frame nfc.BitFrame) (nfc.Bi
 		r.invalidateSelectedCardOn(err)
 		return nfc.BitFrame{}, err
 	}
-	r.stateMu.Lock()
-	r.card = nil
-	r.stateMu.Unlock()
 	return response, nil
 }

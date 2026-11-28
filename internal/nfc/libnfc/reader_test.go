@@ -573,9 +573,10 @@ func TestReaderTransceiveRawForwardsBitsAndDropsSelection(t *testing.T) {
 	if !bytes.Equal(native.rawSent, request) {
 		t.Fatalf("sent = %x; want %x", native.rawSent, request)
 	}
-	// A raw exchange desynchronises any Crypto1 state the reader believed in.
-	if _, err := reader.TransceiveRaw(context.Background(), request); !errors.Is(err, nfc.ErrNoCard) {
-		t.Fatalf("second TransceiveRaw() error = %v; want ErrNoCard", err)
+	// The card stays selected across raw exchanges: they are one multi-frame
+	// dialogue, and re-selecting would move the nonces being observed.
+	if _, err := reader.TransceiveRaw(context.Background(), request); err != nil {
+		t.Fatalf("second TransceiveRaw() error = %v; want nil", err)
 	}
 }
 

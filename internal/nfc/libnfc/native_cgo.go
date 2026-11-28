@@ -355,9 +355,11 @@ func (cgoNative) transceiveBits(handle nativeHandle, frame nfc.BitFrame, timeout
 	if len(frame.Data) == 0 || len(frame.Parity) < len(frame.Data) {
 		return nfc.BitFrame{}, nativeResult{code: nativeInvalidArgument, detail: "bit frame needs data and one parity bit per byte"}
 	}
-	// A single ISO14443-A frame never carries more than 256 bytes.
-	output := make([]byte, 256)
-	outputParity := make([]byte, 256)
+	// Mirror mfoc: a 264-bit receive window is what the reference dialogue asks
+	// for, and asking for far more than the card will ever send upsets some
+	// PN532 firmwares.
+	output := make([]byte, 33)
+	outputParity := make([]byte, 33)
 	var outputBits C.size_t
 	result = callWithDetail(func(detail *C.char, capacity C.size_t, length *C.size_t) C.int {
 		return C.nfcx_reader_transceive_bits(

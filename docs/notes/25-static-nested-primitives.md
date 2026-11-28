@@ -62,3 +62,35 @@ go test ./internal/attack/ -run "Crypto1|PRNG|Parity" -v   # 5 个用例
 go test ./internal/nfc/libnfc/ -run Transceive -v           # 3 个用例（parity 不被改写、裸帧作废选卡）
 go build -tags libnfc ./...                                 # C 侧编译链接
 ```
+
+## 真机验证（2026-11-28，CH340 PN532 @115200，卡 UID `bd 99 22 1a`）
+
+`tools/nonceprobe` 跑通整段 mfoc 对话，每一步都用 suc3 校验把关：
+
+```
+$ go run -tags libnfc ./tools/nonceprobe -samples 3
+card: bd 99 22 1a  atqa=0004 sak=08
+preflight authenticate: ok (sector 1 A)
+uid=bd99221a  samples=3  median=0  static=false
+  [ 1] nt=bea42324  suc3=0cdc6ec6  distance=54341
+  [ 2] nt=0cdc6ec6  suc3=0cdc6ec6  distance=0
+  [ 3] nt=0cdc6ec6  suc3=0cdc6ec6  distance=0
+verdict: nonce 距离最大 54341，远超嵌套搜索窗口 ±40，Nested 不可行
+```
+
+同一张卡上 mfoc 0.10.7 的结果是 `distance 65439` ×4 后 `No success, maybe you should increase
+the probes`——结论一致（嵌套不可行），数值差异来自 mfoc 循环里「from」取的是上一轮 `suc(NtLast,32)`
+而不是本轮明文 nonce（见 `mfoc.c:880`），不是度量误差。
+
+### 调试过程中被真机抓出来的三个错
+
+1. **认证命令块号**：`Auth[1]` 必须是**扇区尾块**（`t.sectors[e].trailer`，扇区 1 → 块 7），
+   我最初发的是扇区号 1（＝块 1，属于扇区 0），卡接受后返回 nonce，但后续加密帧用的是扇区 1 的密钥，
+   卡 NAK，报 `transceive_bits returned -20`。改正后立刻通过。
+2. **`NP_HANDLE_CRC` 必须整段关着**：mfoc 在对话开始时关掉就不再打开，否则加密帧会被加上尾部 CRC，
+   卡判为坏帧（同样是 -20）。
+3. **`nonce_distance` 取模 65535 而不是 65536**：原来用 uint16 减法，每个距离都差 1，
+   和 mfoc 的数字对不上；照 `crapto1.c:363` 改成 `(65535 + dist[to] - dist[from]) % 65535` 后完全一致。
+
+另外 `nfcx_reader_transceive_bits` 里需要显式 `NP_HANDLE_PARITY=false`，否则 libnfc 会用自己的
+parity 覆盖调用方计算的位，恰好毁掉整个攻击的前提。

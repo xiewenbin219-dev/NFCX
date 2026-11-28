@@ -5,6 +5,7 @@
 #include <nfc/nfc.h>
 #include <stdatomic.h>
 #include <stdbool.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
@@ -855,9 +856,16 @@ int nfcx_reader_transceive_bits(nfcx_handle *handle, const uint8_t *tx_bits,
                detail_length);
     return NFCX_ERR_INVALID_ARGUMENT;
   }
+  // libnfc would otherwise overwrite our parity with its own computation, and
+  // would append a CRC the encrypted frame must not carry.
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_PARITY, false);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, false);
+  nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, true);
   int result = nfc_initiator_transceive_bits(
       handle->device, tx_bits, tx_bit_count, tx_parity, rx_bits,
       rx_capacity_bits, rx_parity);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_PARITY, true);
+  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, true);
   if (result < 0) {
     return classify_command_failure(handle, result, NFCX_ERR_IO, detail,
                                     detail_capacity, detail_length);
@@ -890,11 +898,14 @@ int nfcx_reader_transceive_raw(nfcx_handle *handle, const uint8_t *tx,
     return NFCX_ERR_INVALID_ARGUMENT;
   }
 
+  // CRC handling stays off for the whole dialogue, exactly as mfoc leaves it:
+  // the caller appended its own CRC, and the encrypted challenge must not gain a
+  // trailing CRC that the card would reject as a malformed frame. Whoever ends
+  // the dialogue restores the default in nfcx_reader_transceive_bits.
   nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, false);
   nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, false);
   int result = nfc_initiator_transceive_bytes(handle->device, tx, tx_length, rx,
                                               rx_capacity, -1);
-  nfc_device_set_property_bool(handle->device, NP_HANDLE_CRC, true);
   nfc_device_set_property_bool(handle->device, NP_EASY_FRAMING, true);
   if (result < 0) {
     return classify_command_failure(handle, result, NFCX_ERR_IO, detail,
