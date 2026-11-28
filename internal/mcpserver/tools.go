@@ -28,7 +28,8 @@ func toolDefinitions() []map[string]any {
 			"name":        "nfcx_scan_keys",
 			"description": "用字典扫描卡片密钥（内置 → 云字典前 N 把 → 扩展），命中即停。返回全部事件。",
 			"inputSchema": object(map[string]any{
-				"cloudTop":      map[string]any{"type": "integer", "description": "云字典每轮最多试多少把，默认 800"},
+				"cloudTop":      map[string]any{"type": "integer", "description": "云字典每轮最多试多少把，默认 300"},
+				"cloudSlots":    map[string]any{"type": "integer", "description": "云字典最多走几个槽位，默认 2（命中一把就转 Nested）"},
 				"budgetSeconds": map[string]any{"type": "integer", "description": "字典扫描时间预算秒数，默认 90"},
 				"skipExtended":  map[string]any{"type": "boolean", "description": "跳过扩展字典"},
 				"discardDirty":  map[string]any{"type": "boolean"},
@@ -64,6 +65,7 @@ func toolDefinitions() []map[string]any {
 			"inputSchema": object(map[string]any{
 				"path":          map[string]any{"type": "string", "description": "key.bin 路径，空字符串表示卸载"},
 				"limit":         map[string]any{"type": "integer"},
+				"slots":         map[string]any{"type": "integer", "description": "云字典最多走几个槽位"},
 				"budgetSeconds": map[string]any{"type": "integer"},
 			}),
 		},

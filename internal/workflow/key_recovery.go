@@ -87,7 +87,9 @@ type KeyRecoveryRequest struct {
 	// CloudLimit bounds how many cloud keys step 1 may try.
 	CloudLimit int
 	// ScanBudget bounds the whole step-1 dictionary scan.
-	ScanBudget      time.Duration
+	ScanBudget time.Duration
+	// CloudSlots bounds how many slots the cloud tier walks.
+	CloudSlots      int
 	TemporaryPolicy attack.TemporaryPolicy
 }
 
@@ -181,6 +183,7 @@ func (s *KeyRecoveryService) Run(ctx context.Context, request KeyRecoveryRequest
 		Card:       request.Card,
 		CloudKeys:  request.CloudKeys,
 		CloudLimit: request.CloudLimit,
+		CloudSlots: request.CloudSlots,
 		TimeBudget: request.ScanBudget,
 	}, func(progress KeyScanProgress) {
 		emitter(KeyRecoveryEvent{

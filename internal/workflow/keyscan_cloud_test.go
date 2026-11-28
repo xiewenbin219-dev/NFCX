@@ -112,8 +112,10 @@ func TestKeyScanRespectsCloudLimit(t *testing.T) {
 			t.Fatalf("cloud key %X used beyond CloudLimit", key)
 		}
 	}
-	if result.CloudAttempted != 32 {
-		t.Fatalf("cloud attempts = %d, want 32 (one key over 32 slots)", result.CloudAttempted)
+	// The cloud tier walks at most CloudSlots slots (default 2) with at most
+	// CloudLimit keys, because every miss costs a reader timeout.
+	if result.CloudAttempted != 2 {
+		t.Fatalf("cloud attempts = %d, want 2 (1 key x 2 slots)", result.CloudAttempted)
 	}
 }
 
@@ -180,4 +182,30 @@ func TestKeyScanWithRealCloudDictionary(t *testing.T) {
 		t.Fatal("an all-miss dictionary scan must report NeedsAttack")
 	}
 	t.Logf("%s; %d cloud attempts in %s", cloud.Summary(), result.CloudAttempted, elapsed)
+}
+
+// CloudSlots bounds how many slots the cloud tier may walk before giving up.
+func TestKeyScanRespectsCloudSlots(t *testing.T) {
+	card := classic1KCard(1)
+	store := keys.NewStore()
+	cloud := cloudWithKeys(t, "0F1E2D3C4B71", "0F1E2D3C4B72", "0F1E2D3C4B73", "0F1E2D3C4B74", "0F1E2D3C4B75")
+	reader := openMockReader(t, mock.ReaderFuncs{
+		CardInfo: func(context.Context) (nfc.CardInfo, error) { return card, nil },
+		Authenticate: func(context.Context, byte, nfc.KeyType, nfc.Key) error {
+			return nfc.ErrAuthenticationFailed
+		},
+	})
+	result, err := workflow.NewKeyScanService(directExecutor{reader: reader}, store).
+		Scan(context.Background(), workflow.KeyScanRequest{
+			Card: card, CloudKeys: cloud, CloudLimit: 5, CloudSlots: 1,
+		}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result.CloudAttempted != 5 {
+		t.Fatalf("cloud attempts = %d, want 5 (1 key x 5 limit x 1 slot)", result.CloudAttempted)
+	}
+	if !result.NeedsAttack {
+		t.Fatal("an all-miss dictionary pass must report NeedsAttack")
+	}
 }

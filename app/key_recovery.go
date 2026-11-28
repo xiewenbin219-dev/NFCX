@@ -43,6 +43,7 @@ func (s *Service) StartKeyRecovery(input KeyRecoveryStartRequestDTO) (TaskDTO, e
 			DarksideTimeout: time.Hour, NestedTimeout: 30 * time.Minute, HardnestedTimeout: 6 * time.Hour,
 			TemporaryPolicy: attack.CleanupAlways,
 			CloudKeys:       cloudKeys, CloudLimit: cloudLimit, ScanBudget: scanBudget,
+			CloudSlots: s.cloud.slotsValue(),
 		}, func(event workflow.KeyRecoveryEvent) {
 			s.emitOperation(keyRecoveryEventDTO(taskID, event))
 		})

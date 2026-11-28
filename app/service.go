@@ -612,6 +612,17 @@ func (s *Service) SetCloudScanBudget(seconds int) CloudDictionaryDTO {
 	return s.cloud.setBudget(time.Duration(seconds) * time.Second)
 }
 
+// SetCloudScanSlots changes how many slots the cloud tier may walk (0 = default).
+func (s *Service) SetCloudScanSlots(slots int) CloudDictionaryDTO {
+	if s == nil || s.cloud == nil {
+		return CloudDictionaryDTO{}
+	}
+	if slots < 0 {
+		slots = 0
+	}
+	return s.cloud.setSlots(slots)
+}
+
 // SetCloudKeyLimit changes how many dictionary keys a scan may try.
 func (s *Service) SetCloudKeyLimit(limit int) (CloudDictionaryDTO, error) {
 	if s == nil || s.cloud == nil {

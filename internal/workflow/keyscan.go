@@ -27,6 +27,10 @@ type KeyScanRequest struct {
 	// DefaultCloudLimit).
 	CloudLimit int
 
+	// CloudSlots caps how many unresolved slots the cloud tier walks before it
+	// gives up and lets Nested take over (default DefaultCloudSlots).
+	CloudSlots int
+
 	// TimeBudget stops a scan that is taking too long and reports
 	// BudgetExhausted so the caller can fall through to an attack.
 	TimeBudget time.Duration
@@ -85,11 +89,18 @@ const (
 	KeyScanPhaseExtended = "extended"
 )
 
-// DefaultCloudLimit bounds a cloud dictionary pass. A real card costs 3-5 ms per
-// authentication, so 800 keys across the unresolved slots is already ~1-2
-// minutes; anything larger feels like a hang to the user and rarely helps,
-// because cards that use a dictionary key usually hit in the first few hundred.
-const DefaultCloudLimit = 800
+// DefaultCloudLimit bounds a cloud dictionary pass.
+//
+// A *failed* authentication is not cheap: the tag simply stops answering, so the
+// reader waits out its timeout. Measured on a CH340 PN532 at 115200 baud:
+// ~80 ms per miss (12/s), i.e. 300 keys on one slot already costs ~25 s. Cards
+// that use a dictionary key almost always hit within the first few hundred, so a
+// small, bounded pass that bails to an attack is far better than a thorough one.
+const DefaultCloudLimit = 300
+
+// DefaultCloudSlots bounds how many unresolved slots the cloud tier may walk.
+// One hit is enough: Nested derives every remaining sector from it.
+const DefaultCloudSlots = 2
 
 // scanSlot identifies one authenticatable slot on the card.
 type scanSlot struct {
@@ -140,6 +151,10 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 	if cloudLimit <= 0 {
 		cloudLimit = DefaultCloudLimit
 	}
+	cloudSlots := request.CloudSlots
+	if cloudSlots <= 0 {
+		cloudSlots = DefaultCloudSlots
+	}
 	cardID := keys.CardID(request.Card)
 	sectors, _ := layout.SectorCount()
 
@@ -170,7 +185,7 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, false))
 		}
 		exhausted, passErr := s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-			KeyScanPhaseCore, coreSource, false, done, tried, deadline, &result, emit)
+			KeyScanPhaseCore, coreSource, false, 0, done, tried, deadline, &result, emit)
 		if passErr != nil {
 			return passErr
 		}
@@ -187,7 +202,7 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 				return cloudCandidates(request.CloudKeys.Top(cloudLimit))
 			}
 			exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-				KeyScanPhaseCloud, cloudSource, true, done, tried, deadline, &result, emit)
+				KeyScanPhaseCloud, cloudSource, true, cloudSlots, done, tried, deadline, &result, emit)
 			if passErr != nil {
 				return passErr
 			}
@@ -209,7 +224,7 @@ func (s *KeyScanService) Scan(ctx context.Context, request KeyScanRequest, emit 
 			return storeCandidates(s.keys.CandidatesInTier(cardID, sector, keyType, true))
 		}
 		exhausted, passErr = s.scanPass(operationCtx, reader, request.Card, cardID, layout, sectors,
-			KeyScanPhaseExtended, extendedSource, false, done, tried, deadline, &result, emit)
+			KeyScanPhaseExtended, extendedSource, false, 0, done, tried, deadline, &result, emit)
 		if passErr != nil {
 			return passErr
 		}
@@ -259,6 +274,7 @@ func (s *KeyScanService) scanPass(
 	phase string,
 	source func(sector int, keyType nfc.KeyType) []scanCandidate,
 	stopOnHit bool,
+	slotBudget int,
 	done map[scanSlot]struct{},
 	tried func(scanSlot, nfc.Key) bool,
 	deadline time.Time,
@@ -278,6 +294,7 @@ func (s *KeyScanService) scanPass(
 		emit(progress)
 	}
 	hit := false
+	slotsWalked := 0
 	for sector := 0; sector < sectors; sector++ {
 		if stopOnHit && hit {
 			return false, nil
@@ -296,8 +313,13 @@ func (s *KeyScanService) scanPass(
 			if _, resolved := done[slot]; resolved {
 				continue
 			}
+			if slotBudget > 0 && slotsWalked >= slotBudget {
+				return false, nil
+			}
 			list := source(sector, keyType)
+			walked := false
 			for candidateIndex, candidate := range list {
+				walked = true
 				if err := ctx.Err(); err != nil {
 					return false, err
 				}
@@ -353,6 +375,9 @@ func (s *KeyScanService) scanPass(
 				if retryErr := reader.Authenticate(ctx, byte(block), keyType, candidate.key); retryErr != nil {
 					return false, retryErr
 				}
+			}
+			if walked {
+				slotsWalked++
 			}
 		}
 	}

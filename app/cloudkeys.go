@@ -19,6 +19,7 @@ type CloudDictionaryDTO struct {
 	Loaded    bool   `json:"loaded"`
 	Keys      int    `json:"keys"`
 	Limit     int    `json:"limit"`
+	Slots     int    `json:"slots"`
 	BudgetSec int    `json:"budgetSeconds"`
 	Detail    string `json:"detail,omitempty"`
 }
@@ -27,6 +28,7 @@ type cloudDictionary struct {
 	mu     sync.RWMutex
 	keys   *keys.CloudKeys
 	limit  int
+	slots  int
 	budget time.Duration
 	path   string
 	err    string
@@ -134,19 +136,50 @@ func (c *cloudDictionary) snapshot() (*keys.CloudKeys, int, time.Duration) {
 	return c.keys, c.limit, c.budget
 }
 
+// slotsValue reports the cloud-tier slot cap (default workflow.DefaultCloudSlots).
+func (c *cloudDictionary) slotsValue() int {
+	if c == nil {
+		return workflow.DefaultCloudSlots
+	}
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	if c.slots <= 0 {
+		return workflow.DefaultCloudSlots
+	}
+	return c.slots
+}
+
+// setSlots changes how many slots the cloud tier may walk.
+func (c *cloudDictionary) setSlots(slots int) CloudDictionaryDTO {
+	if c == nil {
+		return CloudDictionaryDTO{}
+	}
+	c.mu.Lock()
+	c.slots = slots
+	c.mu.Unlock()
+	return c.status()
+}
+
 func (c *cloudDictionary) status() CloudDictionaryDTO {
 	if c == nil {
 		return CloudDictionaryDTO{Limit: workflow.DefaultCloudLimit, Detail: "cloud dictionary: not configured"}
 	}
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	dto := CloudDictionaryDTO{Limit: c.limit, BudgetSec: int(c.budget / time.Second), Path: c.path, Detail: c.err}
+	dto := CloudDictionaryDTO{Limit: c.limit, Slots: c.slotsValueLocked(), BudgetSec: int(c.budget / time.Second), Path: c.path, Detail: c.err}
 	if c.keys != nil {
 		dto.Loaded = true
 		dto.Keys = c.keys.Len()
 		dto.Detail = c.keys.Summary()
 	}
 	return dto
+}
+
+func (c *cloudDictionary) slotsValueLocked() int {
+	if c.slots <= 0 {
+		return workflow.DefaultCloudSlots
+	}
+	return c.slots
 }
 
 // setPath swaps the dictionary at runtime; an empty path unloads it.

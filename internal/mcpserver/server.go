@@ -341,6 +341,7 @@ func (s *Server) devices() (any, error) {
 func (s *Server) scanKeys(raw json.RawMessage) (any, error) {
 	var args struct {
 		CloudTop      int  `json:"cloudTop"`
+		CloudSlots    int  `json:"cloudSlots"`
 		BudgetSeconds int  `json:"budgetSeconds"`
 		SkipExtended  bool `json:"skipExtended"`
 		DiscardDirty  bool `json:"discardDirty"`
@@ -352,6 +353,9 @@ func (s *Server) scanKeys(raw json.RawMessage) (any, error) {
 		if _, err := s.service.SetCloudKeyLimit(args.CloudTop); err != nil {
 			return nil, err
 		}
+	}
+	if args.CloudSlots > 0 {
+		s.service.SetCloudScanSlots(args.CloudSlots)
 	}
 	if args.BudgetSeconds > 0 {
 		s.service.SetCloudScanBudget(args.BudgetSeconds)
@@ -424,6 +428,7 @@ func (s *Server) cloudDictionary(raw json.RawMessage) (any, error) {
 	var args struct {
 		Path   *string `json:"path"`
 		Limit  *int    `json:"limit"`
+		Slots  *int    `json:"slots"`
 		Budget *int    `json:"budgetSeconds"`
 	}
 	if err := decodeArgs(raw, &args); err != nil {
@@ -438,6 +443,9 @@ func (s *Server) cloudDictionary(raw json.RawMessage) (any, error) {
 		if _, err := s.service.SetCloudKeyLimit(*args.Limit); err != nil {
 			return nil, err
 		}
+	}
+	if args.Slots != nil {
+		s.service.SetCloudScanSlots(*args.Slots)
 	}
 	if args.Budget != nil {
 		s.service.SetCloudScanBudget(*args.Budget)

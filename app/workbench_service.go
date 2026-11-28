@@ -292,6 +292,7 @@ func (s *Service) StartKeyScan(discardDirty bool) (TaskDTO, error) {
 		cloudKeys, cloudLimit, scanBudget := s.cloud.snapshot()
 		result, err := s.keyScanner.Scan(ctx, workflow.KeyScanRequest{
 			Card: card, CloudKeys: cloudKeys, CloudLimit: cloudLimit, TimeBudget: scanBudget,
+			CloudSlots: s.cloud.slotsValue(),
 		}, func(progress workflow.KeyScanProgress) {
 			message := fmt.Sprintf("[%s] Sector %d · Key %s · 已尝试 %d · 已找到 %d", scanPhaseLabel(progress.Phase), progress.Sector, keyTypeName(progress.KeyType), progress.Attempted, progress.Found)
 			if progress.CloudLimit > 0 {
