@@ -1,0 +1,33 @@
+From: NFCX maintainers
+Subject: [PATCH] allow the PN532 UART to run above 460800 baud
+
+libnfc's speed switch stops at 460800, but Linux defines B921600 (and
+B1000000/B1152000). Without these cases a connstring such as
+pn532_uart:/dev/ttyUSB0:921600 fails with "Speed value must be one of those
+defined in termios(3)" *after* the chip has already been switched, which leaves
+the reader unreachable until it is power cycled.
+
+--- a/libnfc/buses/uart.c	2026-11-28 09:30:00.000000000 +0800
++++ b/libnfc/buses/uart.c	2026-11-28 09:30:00.000000000 +0800
+@@ -228,6 +228,21 @@
+       stPortSpeed = B460800;
+       break;
+ #  endif
++#  ifdef B921600
++    case 921600:
++      stPortSpeed = B921600;
++      break;
++#  endif
++#  ifdef B1000000
++    case 1000000:
++      stPortSpeed = B1000000;
++      break;
++#  endif
++#  ifdef B1152000
++    case 1152000:
++      stPortSpeed = B1152000;
++      break;
++#  endif
+     default:
+       log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "Unable to set serial port speed to %d baud. Speed value must be one of those defined in termios(3).",
+               uiPortSpeed);

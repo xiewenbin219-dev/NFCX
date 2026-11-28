@@ -5,3 +5,4 @@
 0004-modern-mingw-native-bitness.patch
 0005-windows-uart-query-dos-device.patch
 0006-pn532-uart-apply-configured-baudrate.patch
+0007-uart-support-high-baudrates.patch
