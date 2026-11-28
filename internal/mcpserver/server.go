@@ -103,11 +103,25 @@ type Server struct {
 	writeMu sync.Mutex
 }
 
-// Run starts the server and blocks until stdin closes.
+// Run starts a standalone headless server on stdio and blocks until stdin closes.
+// It owns its own app.Service, so it opens the reader itself.
 func Run(stdin io.Reader, stdout io.Writer) error {
 	collector := NewCollector(0)
-	server := &Server{service: app.NewService(collector), events: collector, out: bufio.NewWriter(stdout)}
-	reader := bufio.NewScanner(stdin)
+	return Serve(app.NewService(collector), collector, stdin, stdout)
+}
+
+// Serve speaks MCP over an existing read/write pair, driving the supplied
+// service. The GUI uses this to expose itself: the window keeps the reader and
+// the agent talks to the same app.Service instance through a socket.
+func Serve(service *app.Service, collector *Collector, r io.Reader, w io.Writer) error {
+	if service == nil {
+		return fmt.Errorf("mcpserver: service is required")
+	}
+	if collector == nil {
+		collector = NewCollector(0)
+	}
+	server := &Server{service: service, events: collector, out: bufio.NewWriter(w)}
+	reader := bufio.NewScanner(r)
 	reader.Buffer(make([]byte, 0, 1<<20), 8<<20)
 	for reader.Scan() {
 		line := strings.TrimSpace(reader.Text())

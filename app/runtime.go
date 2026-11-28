@@ -9,8 +9,20 @@ import (
 )
 
 type wailsEmitter struct {
-	mu  sync.RWMutex
-	ctx context.Context
+	mu    sync.RWMutex
+	ctx   context.Context
+	sinks []EventEmitter
+}
+
+// AddSink registers an extra consumer for every service event. The MCP server
+// uses it so an agent sees exactly the same stream the GUI does.
+func (e *wailsEmitter) AddSink(sink EventEmitter) {
+	if sink == nil {
+		return
+	}
+	e.mu.Lock()
+	e.sinks = append(e.sinks, sink)
+	e.mu.Unlock()
 }
 
 func (e *wailsEmitter) setContext(ctx context.Context) {
@@ -22,9 +34,13 @@ func (e *wailsEmitter) setContext(ctx context.Context) {
 func (e *wailsEmitter) Emit(name string, payload any) {
 	e.mu.RLock()
 	ctx := e.ctx
+	sinks := append([]EventEmitter(nil), e.sinks...)
 	e.mu.RUnlock()
 	if ctx != nil {
 		runtime.EventsEmit(ctx, name, payload)
+	}
+	for _, sink := range sinks {
+		sink.Emit(name, payload)
 	}
 }
 
@@ -68,6 +84,13 @@ func (a *Application) Startup(ctx context.Context) {
 	a.bindings.quit = func() { runtime.Quit(ctx) }
 	a.service.CheckUpdatesInBackground()
 }
+
+// Service exposes the application service so an out-of-process control surface
+// (the MCP server) can drive the same instance the window is using.
+func (a *Application) Service() *Service { return a.service }
+
+// AddEventSink mirrors every service event into another emitter.
+func (a *Application) AddEventSink(sink EventEmitter) { a.emitter.AddSink(sink) }
 
 // Shutdown stops background work during application teardown.
 func (a *Application) Shutdown(context.Context) {
