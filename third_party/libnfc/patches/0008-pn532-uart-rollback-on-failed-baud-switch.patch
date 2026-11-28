@@ -3,36 +3,51 @@ Subject: [PATCH] never leave the PN532 at a baud rate the host cannot reach
 
 The chip keeps its divider across a download-mode reset, so a session that
 switched the PN532 to 921600 and then failed to switch the host left the reader
-unreachable at the default speed ('Frame preamble+start code mismatch') until it
+unreachable at the default speed ("Frame preamble+start code mismatch") until it
 was power cycled.
 
-Probe the requested speed on the host first: if the chip already runs there,
-nothing else is needed. Only fall back to SetSerialBaudRate when the link is
-silent, and roll the chip back to the default speed whenever the switch cannot
-be completed.
+Probe the requested speed on the host first - the chip may already run there -
+and only fall back to SetSerialBaudRate when the link is silent. Roll the chip
+back to the default speed whenever the switch cannot be completed, and skip the
+mandatory default-speed check when a faster link was requested.
 
---- a/libnfc/drivers/pn532_uart.c	2026-11-28 09:30:16.000000000 +0800
-+++ b/libnfc/drivers/pn532_uart.c	2026-11-28 09:30:16.000000000 +0800
-@@ -295,25 +295,56 @@
-     return NULL;
-   }
+--- a/libnfc/drivers/pn532_uart.c	2026-11-28 09:45:00.000000000 +0800
++++ b/libnfc/drivers/pn532_uart.c	2026-11-28 09:45:00.000000000 +0800
+@@ -289,31 +289,67 @@
+ #endif
  
+   // Check communication using "Diagnose" command, with "Communication test" (0x00)
+-  if (pn53x_check_communication(pnd) < 0) {
+-    log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "pn53x_check_communication error");
+-    pn532_uart_close(pnd);
+-    return NULL;
+-  }
+-
 -  // A connstring speed above the default asks for a faster link. The chip stays
 -  // at 115200 until it is told otherwise, so send SetSerialBaudRate and only
 -  // then move the host port: this is what makes the UART path faster than
 -  // 115200 baud.
+-  if (ndd.speed != PN532_UART_DEFAULT_SPEED) {
+-    if (pn53x_set_serial_baudrate(pnd, ndd.speed) < 0) {
+-      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "Unable to set the PN532 serial baud rate to %" PRIu32, ndd.speed);
++  // At the default speed the link must answer right away. Above it the chip may
++  // still sit at the requested speed from an earlier session, so the probe below
++  // decides which side has to move instead of failing here.
++  if (ndd.speed == PN532_UART_DEFAULT_SPEED) {
++    if (pn53x_check_communication(pnd) < 0) {
++      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "pn53x_check_communication error");
+       pn532_uart_close(pnd);
+       return NULL;
+     }
++  }
++
 +  // A connstring speed above the default asks for a faster link. The chip may
 +  // already run at that speed from an earlier session (the divider survives a
 +  // download-mode reset), so try the host switch first and only talk
 +  // SetSerialBaudRate when the link is still silent. Every failure path leaves
 +  // the chip at a speed the host can reach: an abandoned switch used to leave
 +  // the reader unreachable until it was power cycled.
-   if (ndd.speed != PN532_UART_DEFAULT_SPEED) {
--    if (pn53x_set_serial_baudrate(pnd, ndd.speed) < 0) {
--      log_put(LOG_GROUP, LOG_CATEGORY, NFC_LOG_PRIORITY_ERROR, "Unable to set the PN532 serial baud rate to %" PRIu32, ndd.speed);
--      pn532_uart_close(pnd);
--      return NULL;
--    }
++  if (ndd.speed != PN532_UART_DEFAULT_SPEED) {
 +    bool switched = false;
      uart_set_speed(DRIVER_DATA(pnd)->port, ndd.speed);
 -    // The chip needs a moment to switch its own divider before the first frame.
