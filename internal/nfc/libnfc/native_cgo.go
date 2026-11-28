@@ -82,6 +82,9 @@ func (cgoNative) listDevices() ([]nfc.DeviceInfo, nativeResult) {
 }
 
 func (cgoNative) open(connString string) (nativeHandle, nativeResult) {
+	// Clear any stale UART state first, otherwise the open fails with the
+	// misleading "Serial port already claimed" driver message.
+	resetUARTState(connString)
 	bytes := []byte(connString)
 	var output *C.nfcx_handle
 	var detail [detailBufferSize]C.char
