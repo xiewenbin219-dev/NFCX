@@ -601,6 +601,17 @@ func (s *Service) SetCloudDictionaryPath(path string) (CloudDictionaryDTO, error
 	return s.cloud.setPath(path)
 }
 
+// SetCloudScanBudget changes the dictionary time budget in seconds (0 = none).
+func (s *Service) SetCloudScanBudget(seconds int) CloudDictionaryDTO {
+	if s == nil || s.cloud == nil {
+		return CloudDictionaryDTO{}
+	}
+	if seconds < 0 {
+		seconds = 0
+	}
+	return s.cloud.setBudget(time.Duration(seconds) * time.Second)
+}
+
 // SetCloudKeyLimit changes how many dictionary keys a scan may try.
 func (s *Service) SetCloudKeyLimit(limit int) (CloudDictionaryDTO, error) {
 	if s == nil || s.cloud == nil {

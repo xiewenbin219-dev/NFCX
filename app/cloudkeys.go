@@ -172,6 +172,17 @@ func (c *cloudDictionary) setPath(path string) (CloudDictionaryDTO, error) {
 	return c.status(), nil
 }
 
+// setBudget changes the dictionary time budget (0 means unlimited).
+func (c *cloudDictionary) setBudget(budget time.Duration) CloudDictionaryDTO {
+	if c == nil {
+		return CloudDictionaryDTO{}
+	}
+	c.mu.Lock()
+	c.budget = budget
+	c.mu.Unlock()
+	return c.status()
+}
+
 func (c *cloudDictionary) setLimit(limit int) (CloudDictionaryDTO, error) {
 	if limit < 0 {
 		return c.status(), fmt.Errorf("cloud key limit must not be negative")
